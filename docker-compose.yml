@@ -1,0 +1,26 @@
+# Local development and test infrastructure only.
+# All defaults below are non-secret placeholders and must never be reused in a
+# deployed environment. Postgres is bound strictly to the loopback interface.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-mcp_gateway_dev}
+      POSTGRES_USER: ${POSTGRES_USER:-mcp_gateway_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-localdevpassword}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  postgres-data:
+    name: mcp-gateway-postgres-dev-data

@@ -1,0 +1,742 @@
+openapi: 3.1.0
+info:
+  title: MCP OAuth 2.1 Security Gateway API
+  version: 0.1.0
+  summary: Contract-first API for OAuth 2.1 + PKCE and policy-enforced MCP proxying.
+  description: |
+    This contract defines the public HTTP surface of the MCP OAuth 2.1 Security
+    Gateway. Agents obtain short-lived OAuth 2.1 access tokens through an
+    authorization-code flow with mandatory PKCE S256 and rotating refresh tokens.
+    The bearer token binds the agent to a policy subject, scopes, roles, and
+    attributes that are enforced before Model Context Protocol (MCP) JSON-RPC
+    requests are proxied.
+
+    Security requirements are deny-by-default: implicit and resource-owner-password
+    grants are intentionally absent, authorization codes require a PKCE verifier,
+    and refresh tokens are single-use and rotated within token families.
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+servers:
+  - url: /
+    description: The gateway origin serving this contract.
+tags:
+  - name: OAuth
+    description: OAuth 2.1 authorization server endpoints.
+  - name: MCP
+    description: Policy-enforced MCP JSON-RPC proxy endpoint.
+  - name: Operations
+    description: Liveness, readiness, and observability endpoints.
+paths:
+  /.well-known/oauth-authorization-server:
+    get:
+      tags: [OAuth]
+      operationId: getAuthorizationServerMetadata
+      summary: Retrieve OAuth authorization server metadata
+      description: |
+        Publishes RFC 8414-style metadata for the gateway's OAuth 2.1
+        authorization server, including the mandatory PKCE S256 code challenge
+        method.
+      responses:
+        '200':
+          description: Authorization server metadata.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthorizationServerMetadata'
+        '500':
+          description: Unexpected server error.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /oauth/authorize:
+    get:
+      tags: [OAuth]
+      operationId: authorize
+      summary: Start an OAuth 2.1 authorization-code flow with PKCE S256
+      description: |
+        Validates the client, redirect URI, requested scopes, resource indicator,
+        and mandatory PKCE S256 challenge. On success, redirects the user agent
+        to the registered redirect URI with a single-use authorization code and
+        the original state value. The authorization code is bound to the client,
+        redirect URI, resource, and PKCE challenge.
+      parameters:
+        - name: response_type
+          in: query
+          required: true
+          description: Must be the authorization-code grant response type.
+          schema:
+            type: string
+            const: code
+        - name: client_id
+          in: query
+          required: true
+          description: Public OAuth client identifier for the agent integration.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+        - name: redirect_uri
+          in: query
+          required: true
+          description: Registered redirect URI that receives the authorization code.
+          schema:
+            type: string
+            format: uri
+        - name: scope
+          in: query
+          required: false
+          description: Space-delimited OAuth scopes requested by the agent.
+          schema:
+            type: string
+            maxLength: 1024
+        - name: state
+          in: query
+          required: false
+          description: Opaque client value returned unchanged in the redirect.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 512
+        - name: code_challenge
+          in: query
+          required: true
+          description: |
+            Base64url-encoded SHA-256 digest of the PKCE code verifier. For
+            S256, the challenge is exactly 43 base64url characters.
+          schema:
+            type: string
+            minLength: 43
+            maxLength: 43
+            pattern: '^[A-Za-z0-9_-]{43}$'
+        - name: code_challenge_method
+          in: query
+          required: true
+          description: PKCE challenge method. Only S256 is accepted.
+          schema:
+            type: string
+            enum: [S256]
+        - name: resource
+          in: query
+          required: false
+          description: RFC 8707 resource indicator identifying the target MCP server audience.
+          schema:
+            type: string
+            format: uri
+      responses:
+        '302':
+          description: Redirect to the validated redirect URI with a single-use authorization code.
+          headers:
+            Location:
+              description: Redirect URI containing the authorization code and original state.
+              schema:
+                type: string
+                format: uri
+            Cache-Control:
+              description: Prevents caching of authorization redirects.
+              schema:
+                type: string
+                const: no-store
+        '400':
+          description: Invalid request, unsupported response type, invalid PKCE challenge, or invalid scope.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: Unexpected server error.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /oauth/token:
+    post:
+      tags: [OAuth]
+      operationId: issueToken
+      summary: Exchange an authorization code or rotating refresh token for tokens
+      description: |
+        Supports only the authorization_code and refresh_token grants. The
+        authorization-code grant requires the PKCE code_verifier matching the
+        code_challenge sent to /oauth/authorize. The refresh-token grant rotates
+        the refresh token on every successful use; replay of an already-used
+        refresh token invalidates the token family.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/AuthorizationCodeGrant'
+                - $ref: '#/components/schemas/RefreshTokenGrant'
+              discriminator:
+                propertyName: grant_type
+                mapping:
+                  authorization_code: '#/components/schemas/AuthorizationCodeGrant'
+                  refresh_token: '#/components/schemas/RefreshTokenGrant'
+      responses:
+        '200':
+          description: New access token and rotated refresh token.
+          headers:
+            Cache-Control:
+              description: Prevents caching of token responses.
+              schema:
+                type: string
+                const: no-store
+            Pragma:
+              description: Legacy cache prevention header.
+              schema:
+                type: string
+                const: no-cache
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          description: Invalid request, invalid or replayed grant, or unsupported grant type.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Client authentication failed for a confidential client.
+          headers:
+            WWW-Authenticate:
+              description: Authentication challenge.
+              schema:
+                type: string
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: Token endpoint rate limit exceeded.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: Unexpected server error.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /oauth/revoke:
+    post:
+      tags: [OAuth]
+      operationId: revokeToken
+      summary: Revoke an access token or refresh-token family
+      description: |
+        Revokes the presented token. Revoking a refresh token also revokes its
+        entire token family and associated access tokens. The endpoint returns
+        the same 200 response whether the token was active, already revoked, or
+        unknown, preventing token-state enumeration.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TokenRevocationRequest'
+      responses:
+        '200':
+          description: Revocation request processed without disclosing token state.
+        '400':
+          description: Malformed revocation request.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Client authentication failed for a confidential client.
+          headers:
+            WWW-Authenticate:
+              description: Authentication challenge.
+              schema:
+                type: string
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: Revocation endpoint rate limit exceeded.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: Unexpected server error.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /mcp:
+    post:
+      tags: [MCP]
+      operationId: proxyMcpJsonRpc
+      summary: Proxy an authenticated MCP JSON-RPC 2.0 request
+      description: |
+        Authenticates the bearer access token, resolves the bound agent
+        identity, enforces OAuth scopes and per-tool RBAC/ABAC policy, applies
+        argument redaction and rate limits, and forwards allowed MCP JSON-RPC
+        requests to the configured upstream MCP server.
+
+        HTTP-level authentication, authorization, and rate-limit failures use
+        RFC 9457 Problem Details. For authenticated requests with a JSON-RPC id,
+        protocol and upstream errors are returned as a 200 JSON-RPC error
+        response. Requests without an id are JSON-RPC notifications and receive
+        202 Accepted when queued for forwarding.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JsonRpcRequest'
+      responses:
+        '200':
+          description: JSON-RPC 2.0 success or error response for a request with an id.
+          headers:
+            Cache-Control:
+              description: Prevents caching of MCP responses.
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/JsonRpcSuccessResponse'
+                  - $ref: '#/components/schemas/JsonRpcErrorResponse'
+        '202':
+          description: JSON-RPC notification accepted for forwarding; no response body.
+        '400':
+          description: Malformed JSON, invalid JSON-RPC envelope, or invalid request parameters.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Missing, expired, or invalid bearer access token.
+          headers:
+            WWW-Authenticate:
+              description: Bearer authentication challenge.
+              schema:
+                type: string
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Authenticated agent is not permitted to invoke the requested tool or scope.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: Per-tool rate limit exceeded.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: Unexpected gateway error.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '502':
+          description: Upstream MCP server returned an invalid or failed response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '504':
+          description: Upstream MCP server timed out.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /healthz:
+    get:
+      tags: [Operations]
+      operationId: getHealth
+      summary: Liveness probe
+      description: Reports that the gateway process is running and able to serve HTTP.
+      responses:
+        '200':
+          description: Gateway process is live.
+          headers:
+            Cache-Control:
+              description: Prevents caching of health responses.
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+  /readyz:
+    get:
+      tags: [Operations]
+      operationId: getReadiness
+      summary: Readiness probe
+      description: Reports whether the gateway and its required dependencies are ready to serve traffic.
+      responses:
+        '200':
+          description: Gateway is ready to serve traffic.
+          headers:
+            Cache-Control:
+              description: Prevents caching of readiness responses.
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessStatus'
+        '503':
+          description: Gateway is not ready to serve traffic.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessStatus'
+  /metrics:
+    get:
+      tags: [Operations]
+      operationId: getMetrics
+      summary: Prometheus metrics exposition
+      description: |
+        Exposes Prometheus text-format operational metrics for internal scrape
+        networks. Metrics must never include raw tokens, authorization codes,
+        client secrets, or unredacted tool arguments.
+      responses:
+        '200':
+          description: Prometheus metrics in text exposition format.
+          content:
+            text/plain:
+              schema:
+                type: string
+        '500':
+          description: Unexpected metrics collection error.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Short-lived OAuth 2.1 access token bound to a gateway agent identity.
+        Tokens are validated for signature, issuer, audience, expiration, and
+        revocation against the active refresh-token family.
+  schemas:
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details error envelope.
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+          default: about:blank
+          description: URI reference identifying the problem type.
+        title:
+          type: string
+          minLength: 1
+          description: Short, human-readable summary of the problem type.
+        status:
+          type: integer
+          minimum: 100
+          maximum: 599
+          description: HTTP status code generated for this occurrence.
+        detail:
+          type: string
+          description: Human-readable explanation specific to this occurrence.
+        instance:
+          type: string
+          format: uri-reference
+          description: URI reference identifying this occurrence.
+      additionalProperties: true
+    AuthorizationServerMetadata:
+      type: object
+      description: OAuth 2.1 authorization server metadata.
+      required:
+        - issuer
+        - authorization_endpoint
+        - token_endpoint
+        - revocation_endpoint
+        - response_types_supported
+        - grant_types_supported
+        - code_challenge_methods_supported
+        - token_endpoint_auth_methods_supported
+      properties:
+        issuer:
+          type: string
+          format: uri
+          description: Issuer identifier for the gateway authorization server.
+        authorization_endpoint:
+          type: string
+          format: uri
+          description: Authorization endpoint URL.
+        token_endpoint:
+          type: string
+          format: uri
+          description: Token endpoint URL.
+        revocation_endpoint:
+          type: string
+          format: uri
+          description: Token revocation endpoint URL.
+        scopes_supported:
+          type: array
+          items:
+            type: string
+          description: OAuth scopes supported by the gateway.
+        response_types_supported:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+            const: code
+          description: Only the authorization-code response type is supported.
+        grant_types_supported:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+            enum: [authorization_code, refresh_token]
+          description: Only authorization-code and rotating refresh-token grants are supported.
+        code_challenge_methods_supported:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+            const: S256
+          description: PKCE S256 is required. The plain challenge method is not advertised.
+        token_endpoint_auth_methods_supported:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+            const: none
+          description: Agent clients are public clients that identify themselves with client_id and prove possession through PKCE.
+      additionalProperties: true
+    AuthorizationCodeGrant:
+      type: object
+      description: Authorization-code exchange bound to the original PKCE challenge.
+      required: [grant_type, code, client_id, redirect_uri, code_verifier]
+      properties:
+        grant_type:
+          type: string
+          const: authorization_code
+        code:
+          type: string
+          minLength: 1
+          description: Single-use authorization code issued by /oauth/authorize.
+        client_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Public OAuth client identifier.
+        redirect_uri:
+          type: string
+          format: uri
+          description: Redirect URI exactly matching the authorization request.
+        code_verifier:
+          type: string
+          minLength: 43
+          maxLength: 128
+          pattern: '^[A-Za-z0-9._~-]{43,128}$'
+          description: PKCE code verifier whose S256 digest matches the authorization request challenge.
+        resource:
+          type: string
+          format: uri
+          description: RFC 8707 resource indicator matching the authorization request.
+      additionalProperties: false
+    RefreshTokenGrant:
+      type: object
+      description: Rotating refresh-token exchange.
+      required: [grant_type, refresh_token, client_id]
+      properties:
+        grant_type:
+          type: string
+          const: refresh_token
+        refresh_token:
+          type: string
+          minLength: 1
+          description: Single-use refresh token issued by the previous token response.
+        client_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Public OAuth client identifier bound to the refresh-token family.
+        scope:
+          type: string
+          maxLength: 1024
+          description: Optional subset of originally granted space-delimited scopes.
+        resource:
+          type: string
+          format: uri
+          description: Optional RFC 8707 resource indicator constrained to the original grant.
+      additionalProperties: false
+    TokenResponse:
+      type: object
+      description: OAuth 2.1 token response with a rotated refresh token.
+      required: [access_token, token_type, expires_in, refresh_token, scope]
+      properties:
+        access_token:
+          type: string
+          minLength: 1
+          description: Short-lived bearer access token for /mcp.
+        token_type:
+          type: string
+          const: Bearer
+        expires_in:
+          type: integer
+          minimum: 1
+          description: Access-token lifetime in seconds.
+        refresh_token:
+          type: string
+          minLength: 1
+          description: New single-use refresh token; supersedes the previous refresh token in the family.
+        scope:
+          type: string
+          minLength: 1
+          description: Space-delimited scopes granted to the access token.
+      additionalProperties: false
+    TokenRevocationRequest:
+      type: object
+      description: RFC 7009-style revocation request.
+      required: [token, client_id]
+      properties:
+        token:
+          type: string
+          minLength: 1
+          description: Access token or refresh token to revoke.
+        token_type_hint:
+          type: string
+          enum: [access_token, refresh_token]
+          description: Optional hint about the token type to optimize lookup.
+        client_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Public OAuth client identifier bound to the token.
+      additionalProperties: false
+    JsonRpcId:
+      description: JSON-RPC request identifier supplied by the caller.
+      oneOf:
+        - type: string
+        - type: number
+    JsonRpcRequest:
+      type: object
+      description: JSON-RPC 2.0 request or notification carrying an MCP method invocation.
+      required: [jsonrpc, method]
+      properties:
+        jsonrpc:
+          type: string
+          const: '2.0'
+        id:
+          $ref: '#/components/schemas/JsonRpcId'
+          description: Omit for JSON-RPC notifications. Present for requests expecting a response.
+        method:
+          type: string
+          minLength: 1
+          description: MCP method such as initialize, tools/list, or tools/call.
+        params:
+          type: object
+          description: Method-specific JSON-RPC parameters, including MCP tool arguments.
+          additionalProperties: true
+      additionalProperties: false
+    JsonRpcSuccessResponse:
+      type: object
+      description: JSON-RPC 2.0 success response.
+      required: [jsonrpc, id, result]
+      properties:
+        jsonrpc:
+          type: string
+          const: '2.0'
+        id:
+          $ref: '#/components/schemas/JsonRpcId'
+        result:
+          type: object
+          description: MCP or JSON-RPC result payload.
+          additionalProperties: true
+      additionalProperties: false
+    JsonRpcErrorResponse:
+      type: object
+      description: JSON-RPC 2.0 error response.
+      required: [jsonrpc, id, error]
+      properties:
+        jsonrpc:
+          type: string
+          const: '2.0'
+        id:
+          $ref: '#/components/schemas/JsonRpcId'
+        error:
+          $ref: '#/components/schemas/JsonRpcError'
+      additionalProperties: false
+    JsonRpcError:
+      type: object
+      description: JSON-RPC 2.0 error object.
+      required: [code, message]
+      properties:
+        code:
+          type: integer
+          description: JSON-RPC or implementation-defined error code.
+        message:
+          type: string
+          minLength: 1
+          description: Short error description safe to return to the caller.
+        data:
+          description: Optional structured error details that contain no secrets or unredacted policy data.
+      additionalProperties: false
+    HealthStatus:
+      type: object
+      description: Process liveness payload.
+      required: [status]
+      properties:
+        status:
+          type: string
+          const: ok
+      additionalProperties: false
+    ReadinessStatus:
+      type: object
+      description: Dependency readiness payload.
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ready, not_ready]
+        checks:
+          type: object
+          description: Optional map of dependency names to readiness states.
+          additionalProperties:
+            type: string
+            enum: [ok, unavailable]
+      additionalProperties: false

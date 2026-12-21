@@ -1,0 +1,131 @@
+// Package server provides the HTTP server and liveness/readiness handlers for the gateway.
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/kpdagrt22/mcp-oauth21-security-gateway/internal/config"
+)
+
+type statusPayload struct {
+	Status string `json:"status"`
+}
+
+// Server owns the HTTP server lifecycle and its operational handlers.
+type Server struct {
+	httpServer      *http.Server
+	logger          *slog.Logger
+	shutdownTimeout time.Duration
+}
+
+// New builds a Server with hardened HTTP timeouts and operational endpoints.
+func New(cfg config.Config, logger *slog.Logger) *Server {
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	srv := &Server{
+		logger:          logger,
+		shutdownTimeout: cfg.ShutdownTimeout,
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", srv.handleHealthz)
+	mux.HandleFunc("GET /readyz", srv.handleReadyz)
+
+	srv.httpServer = &http.Server{
+		Addr:              cfg.HTTPAddr,
+		Handler:           mux,
+		ReadHeaderTimeout: cfg.HTTP.ReadHeaderTimeout,
+		ReadTimeout:       cfg.HTTP.ReadTimeout,
+		WriteTimeout:      cfg.HTTP.WriteTimeout,
+		IdleTimeout:       cfg.HTTP.IdleTimeout,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
+	}
+
+	return srv
+}
+
+// Handler returns the HTTP handler chain, primarily for tests and embedding.
+func (s *Server) Handler() http.Handler {
+	return s.httpServer.Handler
+}
+
+// ListenAndServe binds the configured address and serves until ctx is canceled
+// or the HTTP server fails.
+func (s *Server) ListenAndServe(ctx context.Context) error {
+	listener, err := net.Listen("tcp", s.httpServer.Addr)
+	if err != nil {
+		return fmt.Errorf("listen on %q: %w", s.httpServer.Addr, err)
+	}
+	return s.Serve(ctx, listener)
+}
+
+// Serve serves HTTP on listener and performs a graceful shutdown when ctx is
+// canceled. If the shutdown deadline is exceeded, active connections are closed.
+func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
+	if listener == nil {
+		return errors.New("listener must not be nil")
+	}
+
+	serveErr := make(chan error, 1)
+	go func() {
+		serveErr <- s.httpServer.Serve(listener)
+	}()
+
+	s.logger.Info("HTTP server listening", "address", listener.Addr().String())
+
+	select {
+	case err := <-serveErr:
+		if err == nil || errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return fmt.Errorf("serve HTTP: %w", err)
+	case <-ctx.Done():
+	}
+
+	s.logger.Info("shutting down HTTP server", "timeout", s.shutdownTimeout.String())
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), s.shutdownTimeout)
+	defer cancel()
+
+	if err := s.httpServer.Shutdown(shutdownCtx); err != nil {
+		if closeErr := s.httpServer.Close(); closeErr != nil && !errors.Is(closeErr, http.ErrServerClosed) {
+			s.logger.Error("force-closing HTTP server failed", "error", closeErr)
+		}
+		return fmt.Errorf("shutdown HTTP server: %w", err)
+	}
+
+	if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("serve HTTP during shutdown: %w", err)
+	}
+
+	s.logger.Info("HTTP server stopped")
+	return nil
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	s.writeJSON(w, http.StatusOK, statusPayload{Status: "ok"})
+}
+
+func (s *Server) handleReadyz(w http.ResponseWriter, _ *http.Request) {
+	s.writeJSON(w, http.StatusOK, statusPayload{Status: "ready"})
+}
+
+func (s *Server) writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+
+	if err := json.NewEncoder(w).Encode(payload); err != nil {
+		s.logger.Warn("failed to write JSON response", "error", err)
+	}
+}

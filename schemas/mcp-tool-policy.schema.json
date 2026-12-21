@@ -1,0 +1,375 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mcp-oauth21-security-gateway:schema:mcp-tool-policy:v1",
+  "title": "MCP Tool Policy",
+  "description": "Declarative, deny-by-default policy that binds OAuth-authenticated agent identities to allowed OAuth scopes, per-tool RBAC/ABAC allow/deny rules, argument redaction rules, and per-tool rate limits. Rules are evaluated in order and the first matching rule wins; a request is denied when required scopes are missing or no rule allows it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "agents", "tools"],
+  "properties": {
+    "version": {
+      "type": "string",
+      "const": "1.0",
+      "description": "Policy document schema version."
+    },
+    "agents": {
+      "type": "array",
+      "description": "Bound bot/agent identities. Each subject must equal agent:<id> and agent IDs should be unique across the document.",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/agent"
+      }
+    },
+    "tools": {
+      "type": "object",
+      "description": "Per-tool policies keyed by MCP tool name. Unknown tools are denied.",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "#/$defs/toolName"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/tool"
+      }
+    }
+  },
+  "$defs": {
+    "agentId": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 63,
+      "pattern": "^[a-z0-9][a-z0-9._-]{2,62}$",
+      "description": "Stable agent identifier."
+    },
+    "subject": {
+      "type": "string",
+      "maxLength": 70,
+      "pattern": "^agent:[a-z0-9][a-z0-9._-]{2,62}$",
+      "description": "OAuth subject claim bound to the agent. Must equal agent:<id>."
+    },
+    "scope": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9:_./-]{1,63}$",
+      "description": "OAuth scope identifier."
+    },
+    "role": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_-]{1,63}$",
+      "description": "RBAC role name."
+    },
+    "attributeValue": {
+      "description": "Scalar ABAC attribute value.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        }
+      ]
+    },
+    "agentAttributeName": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]{1,63}$"
+    },
+    "agentAttributes": {
+      "type": "object",
+      "description": "ABAC attributes supplied by the bound identity and policy.",
+      "maxProperties": 32,
+      "propertyNames": {
+        "$ref": "#/$defs/agentAttributeName"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/attributeValue"
+      }
+    },
+    "agent": {
+      "type": "object",
+      "description": "Bound bot/agent identity.",
+      "additionalProperties": false,
+      "required": ["id", "subject", "scopes", "roles"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/agentId"
+        },
+        "subject": {
+          "$ref": "#/$defs/subject"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "scopes": {
+          "type": "array",
+          "description": "OAuth scopes allowed for this bound agent.",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/scope"
+          }
+        },
+        "roles": {
+          "type": "array",
+          "description": "RBAC roles assigned to this bound agent.",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/role"
+          }
+        },
+        "attributes": {
+          "$ref": "#/$defs/agentAttributes"
+        }
+      }
+    },
+    "toolName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*$",
+      "description": "MCP tool name, for example tickets.read."
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requiredScopes", "rules"],
+      "properties": {
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "requiredScopes": {
+          "type": "array",
+          "description": "OAuth scopes that must all be present on the access token before rules are evaluated.",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/scope"
+          }
+        },
+        "rules": {
+          "type": "array",
+          "description": "Ordered allow/deny rules. First matching rule wins; no match denies.",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/rule"
+          }
+        },
+        "redaction": {
+          "type": "array",
+          "description": "Argument redaction rules applied before logging, telemetry export, and forwarding.",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/redactionRule"
+          }
+        },
+        "rateLimit": {
+          "$ref": "#/$defs/rateLimit"
+        }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "effect"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "description": "Rule identifier unique within a tool policy."
+        },
+        "effect": {
+          "type": "string",
+          "enum": ["allow", "deny"]
+        },
+        "roles": {
+          "type": "array",
+          "description": "RBAC roles to which this rule applies. When omitted, the rule applies to any role.",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/role"
+          }
+        },
+        "when": {
+          "$ref": "#/$defs/condition"
+        }
+      }
+    },
+    "selector": {
+      "type": "string",
+      "maxLength": 160,
+      "pattern": "^(agent\\.attributes\\.[a-z][a-z0-9_]{1,63}|arguments(\\.[A-Za-z_][A-Za-z0-9_-]*)+)$",
+      "description": "Dot path to an agent attribute or MCP tool argument."
+    },
+    "argumentSelector": {
+      "type": "string",
+      "maxLength": 160,
+      "pattern": "^arguments(\\.[A-Za-z_][A-Za-z0-9_-]*)+$",
+      "description": "Dot path beneath the MCP tools/call arguments object."
+    },
+    "scalarValue": {
+      "description": "Scalar comparison or membership value.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        }
+      ]
+    },
+    "condition": {
+      "description": "ABAC condition evaluated against the bound agent and the MCP tool-call arguments.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/comparisonCondition"
+        },
+        {
+          "$ref": "#/$defs/membershipCondition"
+        },
+        {
+          "$ref": "#/$defs/allCondition"
+        },
+        {
+          "$ref": "#/$defs/anyCondition"
+        }
+      ]
+    },
+    "comparisonCondition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attribute", "operator"],
+      "properties": {
+        "attribute": {
+          "$ref": "#/$defs/selector"
+        },
+        "operator": {
+          "type": "string",
+          "enum": ["equals", "notEquals"]
+        },
+        "value": {
+          "$ref": "#/$defs/scalarValue"
+        },
+        "valueFrom": {
+          "$ref": "#/$defs/argumentSelector"
+        }
+      },
+      "oneOf": [
+        {
+          "required": ["value"]
+        },
+        {
+          "required": ["valueFrom"]
+        }
+      ]
+    },
+    "membershipCondition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attribute", "operator", "value"],
+      "properties": {
+        "attribute": {
+          "$ref": "#/$defs/selector"
+        },
+        "operator": {
+          "type": "string",
+          "enum": ["in", "notIn"]
+        },
+        "value": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/scalarValue"
+          }
+        }
+      }
+    },
+    "allCondition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["all"],
+      "properties": {
+        "all": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/condition"
+          }
+        }
+      }
+    },
+    "anyCondition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["any"],
+      "properties": {
+        "any": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/condition"
+          }
+        }
+      }
+    },
+    "redactionRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["argument", "strategy"],
+      "properties": {
+        "argument": {
+          "$ref": "#/$defs/argumentSelector"
+        },
+        "strategy": {
+          "type": "string",
+          "enum": ["mask", "hash", "remove"],
+          "description": "mask preserves a limited suffix; hash replaces the value with a keyed digest; remove deletes the field."
+        }
+      }
+    },
+    "rateLimit": {
+      "type": "object",
+      "description": "Per-tool rate limit.",
+      "additionalProperties": false,
+      "required": ["requests", "windowSeconds", "scope"],
+      "properties": {
+        "requests": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "windowSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["agent", "tool"],
+          "description": "agent limits each bound agent separately for the tool; tool aggregates across all agents."
+        }
+      }
+    }
+  }
+}
