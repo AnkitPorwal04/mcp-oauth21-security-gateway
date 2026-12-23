@@ -107,7 +107,7 @@ sequenceDiagram
     GW-->>Agent: 303 redirect_uri?code=...&state=... (through the browser)
     Agent->>GW: POST /oauth/token (code, code_verifier, redirect_uri, client_id)
     GW->>DB: Atomic ConsumeAuthCode (single use, binds family_id)
-    GW->>GW: Verify PKCE S256 constant-time; sign Ed25519 JWT (iss,sub,aud,exp,iat,jti,scope,agent_id,sid,client_id)
+    GW->>GW: Verify PKCE S256 constant-time, then sign Ed25519 JWT (iss,sub,aud,exp,iat,jti,scope,agent_id,sid,client_id)
     GW->>DB: Store SHA-256(refresh token) in family
     GW-->>Agent: access_token + rotating refresh_token (no-store)
     Agent->>GW: POST /mcp (Bearer JWT, JSON-RPC tools/call)
@@ -140,7 +140,7 @@ sequenceDiagram
     alt tools/call
         Auth->>Guard: Parse tool name/arguments
         Auth->>Auth: Explicit deny overrides allow / scopes / roles / ABAC
-        Auth->>Guard: Token-bucket rate limit; redacted trace copy
+        Auth->>Guard: Token-bucket rate limit, redacted trace copy
     else unknown method
         Auth-->>Agent: 403 method_denied + audit event
     end
