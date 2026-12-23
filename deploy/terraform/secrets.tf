@@ -42,6 +42,21 @@ resource "aws_secretsmanager_secret_version" "trace_kek" {
   secret_string = random_id.trace_kek.b64_url
 }
 
+resource "aws_secretsmanager_secret" "approvers" {
+  #checkov:skip=CKV2_AWS_57:Holds operator-managed bcrypt hashes; changed by re-applying with a new value rather than a rotation Lambda.
+  name                    = "${local.name}/approvers"
+  description             = "JSON list of people who may approve agents, with bcrypt password hashes."
+  kms_key_id              = var.kms_key_arn
+  recovery_window_in_days = var.secret_recovery_window_in_days
+
+  tags = merge(local.tags, { Name = "${local.name}-approvers" })
+}
+
+resource "aws_secretsmanager_secret_version" "approvers" {
+  secret_id     = aws_secretsmanager_secret.approvers.id
+  secret_string = var.approvers
+}
+
 resource "aws_secretsmanager_secret" "database_url" {
   #checkov:skip=CKV2_AWS_57:Lab RDS URL secret is generated per stack; production should add a rotation Lambda that updates the RDS master password and secret version.
   name                    = "${local.name}/database-url"

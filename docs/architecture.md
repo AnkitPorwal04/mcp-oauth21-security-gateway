@@ -1,7 +1,5 @@
 # Architecture and threat model
 
-> `/oauth/authorize` does not authenticate the caller yet. The controls below protect tokens after they are issued, not who may request one. See [Limitations](../README.md#limitations).
-
 ## Executive Overview
 
 Autonomous agents increasingly invoke MCP tools with real side effects: reading customer records, updating tickets, or triggering refunds. Static API keys and coarse MCP server access cannot express which agent is acting, for which tenant, on which tool, with what data-handling constraints. This repository provides the missing enforcement layer between agents and MCP servers:
@@ -12,7 +10,7 @@ Autonomous agents increasingly invoke MCP tools with real side effects: reading 
 - **Observability** with W3C trace context propagation, spans across HTTP/OAuth/policy/audit/upstream proxy, structured `slog` `trace_id`/`span_id` correlation, optional OTLP/HTTP export, and an isolated Prometheus metrics listener with strictly bounded low-cardinality labels.
 - **Deployable infrastructure** in `deploy/terraform/` that consumes Project 1 VPC/KMS outputs to run the distroless, non-root gateway on ECS Fargate in private subnets with KMS-encrypted RDS PostgreSQL 16, AWS Secrets Manager, CloudWatch Logs, HTTPS-only ALB, and WAF.
 
-See [ADR-001](adr/ADR-001-oauth21-pkce-and-bound-agent-identity.md), [ADR-002](adr/ADR-002-oauth21-pkce-and-refresh-rotation.md), and [ADR-003](adr/ADR-003-envelope-encryption-and-append-only-audit.md) for the decision records and threat models.
+See [ADR-001](adr/ADR-001-oauth21-pkce-and-bound-agent-identity.md), [ADR-002](adr/ADR-002-oauth21-pkce-and-refresh-rotation.md), [ADR-003](adr/ADR-003-envelope-encryption-and-append-only-audit.md), and [ADR-004](adr/ADR-004-approver-sign-in.md) for the decision records and threat models.
 
 ## Architecture
 
@@ -71,6 +69,8 @@ flowchart LR
 
 | Threat | Control | Evidence |
 | --- | --- | --- |
+| Token requested by someone who only knows a `client_id` | A listed approver must sign in and approve the agent; same answer for every failed sign-in; attempts limited per username; approval audited before the code is issued | `internal/oauth/approvers.go`, `internal/oauth/consent_test.go` |
+| Clickjacking or script injection on the approval page | `frame-ancestors 'none'`, no scripts allowed, escaped template, `303` so the browser drops the password | `internal/oauth/consent.go` |
 | Stolen authorization code or token replay | Single-use codes stored only as SHA-256 hashes; replay revokes the issued family and audits `oauth.auth_code.replay` | `internal/oauth/service.go`, `internal/oauth/service_test.go` |
 | PKCE downgrade / public client interception | Only `S256` accepted; 43-char challenge; constant-time verifier check; `plain`/missing PKCE rejected | `internal/oauth/pkce.go`, `internal/oauth/pkce_test.go` |
 | Refresh-token theft or replay | Rotating opaque tokens stored as SHA-256 hashes; reuse of rotated/revoked token revokes whole `family_id`, audits `oauth.refresh_token.reuse`, and invalidates access JWTs via active `sid` check | `internal/oauth/service.go`, `internal/store/postgres/postgres.go`, `internal/policy/middleware.go` |
@@ -94,12 +94,17 @@ flowchart LR
 sequenceDiagram
     autonumber
     participant Agent as MCP Agent (public client)
+    actor Approver
     participant GW as Gateway
     participant DB as PostgreSQL
-    Agent->>GW: GET/POST /oauth/authorize (client_id, exact redirect_uri, PKCE S256, resource, scope)
+    Agent->>Approver: Open /oauth/authorize (client_id, exact redirect_uri, PKCE S256, resource, scope)
+    Approver->>GW: GET /oauth/authorize
     GW->>DB: Load oauth_clients + verify agent binding/scopes/audience
+    GW-->>Approver: Approval page
+    Approver->>GW: POST username, password, decision
+    GW->>DB: Audit oauth.authorize.approved
     GW->>DB: Store SHA-256(auth code), challenge, audience, scopes
-    GW-->>Agent: 302 redirect_uri?code=...&state=...
+    GW-->>Agent: 303 redirect_uri?code=...&state=... (through the browser)
     Agent->>GW: POST /oauth/token (code, code_verifier, redirect_uri, client_id)
     GW->>DB: Atomic ConsumeAuthCode (single use, binds family_id)
     GW->>GW: Verify PKCE S256 constant-time, then sign Ed25519 JWT (iss,sub,aud,exp,iat,jti,scope,agent_id,sid,client_id)
@@ -153,4 +158,5 @@ sequenceDiagram
 - [ADR-001: OAuth 2.1 with PKCE and Bound Agent Identity](adr/ADR-001-oauth21-pkce-and-bound-agent-identity.md)
 - [ADR-002: OAuth 2.1 PKCE and Refresh-Token Rotation](adr/ADR-002-oauth21-pkce-and-refresh-rotation.md)
 - [ADR-003: Envelope Encryption and Append-Only Audit Log](adr/ADR-003-envelope-encryption-and-append-only-audit.md)
+- [ADR-004: Approver Sign-In on the Authorization Endpoint](adr/ADR-004-approver-sign-in.md)
 - [ADR template](adr/000-template.md)

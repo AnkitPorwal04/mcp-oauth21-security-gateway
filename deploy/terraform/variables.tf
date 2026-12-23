@@ -173,6 +173,17 @@ variable "audience" {
   }
 }
 
+variable "approvers" {
+  description = "JSON array of people who may approve agents (GATEWAY_APPROVERS): username, bcrypt password_hash, agents. Set it through TF_VAR_approvers."
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = try(length(jsondecode(var.approvers)) > 0, false)
+    error_message = "approvers must be a JSON array with at least one entry."
+  }
+}
+
 variable "otel_exporter_otlp_endpoint" {
   description = "Optional OTLP/HTTP collector base URL; empty keeps local no-export tracing."
   type        = string

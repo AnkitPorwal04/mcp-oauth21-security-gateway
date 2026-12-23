@@ -13,7 +13,7 @@ var (
 	httpMethods   = map[string]struct{}{"GET": {}, "POST": {}, "OTHER": {}}
 	httpRoutes    = map[string]struct{}{"well-known": {}, "oauth_authorize": {}, "oauth_token": {}, "oauth_revoke": {}, "mcp": {}, "healthz": {}, "readyz": {}, "unmatched": {}}
 	oauthEvents   = map[string]struct{}{"authorize": {}, "token_issued": {}, "refresh_rotated": {}, "refresh_reuse_detected": {}, "revoked": {}, "rejected": {}, "other": {}}
-	oauthReasons  = map[string]struct{}{"invalid_request": {}, "invalid_client": {}, "invalid_grant": {}, "invalid_scope": {}, "invalid_target": {}, "unauthorized_client": {}, "unsupported_grant_type": {}, "unsupported_response_type": {}, "server_error": {}, "other": {}}
+	oauthReasons  = map[string]struct{}{"access_denied": {}, "invalid_request": {}, "invalid_client": {}, "invalid_grant": {}, "invalid_scope": {}, "invalid_target": {}, "unauthorized_client": {}, "unsupported_grant_type": {}, "unsupported_response_type": {}, "server_error": {}, "other": {}}
 	mcpDecisions  = map[string]struct{}{"allow": {}, "deny": {}, "method_denied": {}, "rate_limited": {}, "invalid_request": {}, "upstream_error": {}, "other": {}}
 	auditOps      = map[string]struct{}{"encrypt": {}, "persist": {}, "other": {}}
 	auditOutcomes = map[string]struct{}{"success": {}, "error": {}, "other": {}}

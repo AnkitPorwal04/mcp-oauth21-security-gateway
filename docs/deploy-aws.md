@@ -18,7 +18,7 @@ Because Project 1 private subnets have no NAT and only S3/STS/ECR endpoints, the
 The stack builds:
 - Public HTTPS-only ALB (TLS 1.2+ policy) with WAFv2 managed rules and KMS-encrypted access logs in a deployment-owned KMS-protected S3 bucket
 - ECS Fargate cluster/service in private subnets (non-root `65532:65532`, read-only root filesystem, KMS-encrypted CloudWatch Logs, Secrets Manager injection, no public IP, ECS Exec disabled)
-- Least-privilege execution role (ECR pull scoped to repo, log-stream writes scoped to log group, 3 secret reads scoped to secret ARNs, KMS decrypt via Secrets Manager) and a zero-permission task role
+- Least-privilege execution role (ECR pull scoped to repo, log-stream writes scoped to log group, 4 secret reads scoped to secret ARNs, KMS decrypt via Secrets Manager) and a zero-permission task role
 - KMS-encrypted RDS PostgreSQL 16 in private subnets with forced TLS, automated backups, enhanced monitoring, Performance Insights, IAM authentication, and CloudWatch log exports
 - ECR repository (immutable tags, scan-on-push, KMS encryption, lifecycle policy) and clean lab teardown flags
 
@@ -26,6 +26,7 @@ Full deployment, image-push, KMS prerequisite, teardown, and local static valida
 
 ## Before you deploy
 
-- The stack puts the gateway behind a public load balancer, and `/oauth/authorize` does not ask for a login (see [Limitations](../README.md#limitations)). Restrict who can reach the load balancer first.
+- Set `approvers` through `TF_VAR_approvers`, not in a file you commit. See [Approvers](reference.md#approvers) for the format.
+- The approval page is on a public load balancer and has no MFA. Restrict who can reach it if you can.
 - Secrets Manager rotation is not set up. Rotate the signing key and database password together with a redeploy.
 - The load balancer log bucket has no cross-region replication or logging of its own.

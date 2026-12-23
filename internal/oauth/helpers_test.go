@@ -164,6 +164,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		Store:     env.store,
 		Agents:    env.catalog,
 		JWT:       jwtManager,
+		Approvers: newTestApprovers(t),
 		Auditor:   env.auditor,
 		Logger:    discardLogger(),
 		Telemetry: telemetry,
@@ -201,6 +202,8 @@ func validAuthorizeRequest() AuthorizeRequest {
 		CodeChallenge:       S256Challenge(testVerifier),
 		CodeChallengeMethod: "S256",
 		Resource:            testAudience,
+		Username:            testApprover,
+		Password:            testApproverPassword,
 	}
 }
 

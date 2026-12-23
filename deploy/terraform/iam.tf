@@ -67,6 +67,7 @@ data "aws_iam_policy_document" "execution" {
     resources = [
       aws_secretsmanager_secret.jwt_private_key.arn,
       aws_secretsmanager_secret.trace_kek.arn,
+      aws_secretsmanager_secret.approvers.arn,
       aws_secretsmanager_secret.database_url.arn,
     ]
   }

@@ -30,6 +30,7 @@ const (
 	envAudience             = "GATEWAY_AUDIENCE"
 	envJWTPrivateKey        = "GATEWAY_JWT_PRIVATE_KEY"
 	envTraceKEK             = "GATEWAY_TRACE_KEK"
+	envApprovers            = "GATEWAY_APPROVERS"
 	envTraceKeyID           = "GATEWAY_TRACE_KEY_ID"
 	envUpstreamMCPURL       = "GATEWAY_UPSTREAM_MCP_URL"
 	envUpstreamTimeout      = "GATEWAY_UPSTREAM_TIMEOUT"
@@ -74,6 +75,7 @@ type Config struct {
 	Audience        string
 	JWTPrivateKey   string
 	TraceKEK        string
+	Approvers       string
 	TraceKeyID      string
 	UpstreamMCPURL  string
 	UpstreamTimeout time.Duration
@@ -144,6 +146,7 @@ func load(lookup lookupFunc) (Config, error) {
 	setString(envAudience, &cfg.Audience)
 	setString(envJWTPrivateKey, &cfg.JWTPrivateKey)
 	setString(envTraceKEK, &cfg.TraceKEK)
+	setString(envApprovers, &cfg.Approvers)
 	setString(envTraceKeyID, &cfg.TraceKeyID)
 	setString(envUpstreamMCPURL, &cfg.UpstreamMCPURL)
 
@@ -300,6 +303,9 @@ func (c Config) Validate() error {
 		}
 		if c.TraceKEK == "" {
 			errs = append(errs, fmt.Errorf("%s is required in %s", envTraceKEK, c.Environment))
+		}
+		if c.Approvers == "" {
+			errs = append(errs, fmt.Errorf("%s is required in %s", envApprovers, c.Environment))
 		}
 		if c.UpstreamMCPURL == "" {
 			errs = append(errs, fmt.Errorf("%s is required in %s", envUpstreamMCPURL, c.Environment))

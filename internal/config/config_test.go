@@ -26,6 +26,7 @@ func productionEnv() map[string]string {
 		envAudience:       "https://gateway.example.test/mcp",
 		envJWTPrivateKey:  testKey(),
 		envTraceKEK:       testKey(),
+		envApprovers:      "[]",
 		envUpstreamMCPURL: "https://mcp.example.test/rpc",
 	}
 }
@@ -167,6 +168,7 @@ func TestLoadProductionRequirements(t *testing.T) {
 	}{
 		{name: "database URL required", mutate: func(env map[string]string) { delete(env, envDatabaseURL) }, wantErr: envDatabaseURL},
 		{name: "JWT key required", mutate: func(env map[string]string) { delete(env, envJWTPrivateKey) }, wantErr: envJWTPrivateKey},
+		{name: "approvers required", mutate: func(env map[string]string) { delete(env, envApprovers) }, wantErr: envApprovers},
 		{name: "trace KEK required", mutate: func(env map[string]string) { delete(env, envTraceKEK) }, wantErr: envTraceKEK},
 		{name: "upstream required", mutate: func(env map[string]string) { delete(env, envUpstreamMCPURL) }, wantErr: envUpstreamMCPURL},
 		{name: "issuer explicitly configured", mutate: func(env map[string]string) { env[envOAuthIssuer] = defaultOAuthIssuer }, wantErr: envOAuthIssuer},

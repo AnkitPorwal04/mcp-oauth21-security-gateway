@@ -5,7 +5,8 @@
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/.well-known/oauth-authorization-server` | OAuth metadata (`S256` only, public clients `none`) |
-| `GET`, `POST` | `/oauth/authorize` | Validate client, exact redirect URI, PKCE S256, resource/audience, scopes; return `302` with single-use code |
+| `GET` | `/oauth/authorize` | Validate client, exact redirect URI, PKCE S256, resource/audience, scopes; show the approval page |
+| `POST` | `/oauth/authorize` | Repeat those checks, verify the approver's sign-in, then return `303` with a single-use code (or `error=access_denied`) |
 | `POST` | `/oauth/token` | `authorization_code` exchange and rotating `refresh_token` grants |
 | `POST` | `/oauth/revoke` | Idempotent refresh-token family revocation (`200` regardless of token state) |
 | `POST` | `/mcp` | Bearer-authenticated, method-allowlisted, policy-enforced MCP JSON-RPC 2.0 proxy |
@@ -13,7 +14,7 @@
 | `GET` | `/readyz` | Readiness probe (public listener, checks store) — `200 {"status":"ready","checks":{"store":"ok"}}` or `503` |
 | `GET` | `/metrics` | Prometheus exposition on the **dedicated internal listener** only (`GATEWAY_METRICS_ADDR`, default `:9090`); public listener returns `404` |
 
-[`api/openapi.yaml`](../api/openapi.yaml) is the OpenAPI 3.1.0 contract. Dynamic client registration and a user login/consent UI are intentionally out of scope; operators provision rows in `oauth_clients` (or `Store.CreateClient` in memory tests). Clients are public agent clients identified by `client_id`, bound to one policy `agent_id`, and constrained by `redirect_uris`, `allowed_audiences`, and `allowed_scopes`.
+[`api/openapi.yaml`](../api/openapi.yaml) is the OpenAPI 3.1.0 contract. Dynamic client registration is out of scope; operators provision rows in `oauth_clients` (or `Store.CreateClient` in memory tests). Clients are public agent clients identified by `client_id`, bound to one policy `agent_id`, and constrained by `redirect_uris`, `allowed_audiences`, and `allowed_scopes`.
 
 ## Configuration
 
@@ -35,6 +36,7 @@
 | `GATEWAY_AUDIENCE` | `http://localhost:8080/mcp` | Required `resource`/JWT `aud`; explicit value required in staging/production |
 | `GATEWAY_JWT_PRIVATE_KEY` | `""` | Unpadded base64url 32-byte Ed25519 seed; required in staging/production |
 | `GATEWAY_TRACE_KEK` | `""` | Unpadded base64url 32-byte AES-256 KEK; required in staging/production |
+| `GATEWAY_APPROVERS` | `""` | JSON array of the people who may approve agents, see [Approvers](#approvers); required in staging/production. Empty refuses every request. |
 | `GATEWAY_TRACE_KEY_ID` | `local-dev-v1` | Key identifier stored with encrypted audit rows |
 | `GATEWAY_UPSTREAM_MCP_URL` | `""` | Upstream MCP HTTP(S) endpoint; `/mcp` returns `503` if unset; required in staging/production |
 | `GATEWAY_UPSTREAM_TIMEOUT` | `10s` | Upstream HTTP client timeout |
@@ -44,6 +46,30 @@
 | `GATEWAY_REFRESH_TOKEN_TTL` | `720h` (30 days) | Refresh token lifetime |
 
 All durations use Go duration syntax; key material must decode to exactly 32 bytes. Invalid configuration fails startup. Development/test may generate ephemeral signing/KEK material with warnings; staging/production reject missing or default-only values.
+
+### Approvers
+
+A person has to sign in and approve each client before it gets a token. List who may approve which agent:
+
+```json
+[
+  {
+    "username": "alice",
+    "password_hash": "$2y$12$...",
+    "agents": ["support-triage"]
+  }
+]
+```
+
+Create the hash without putting the password in your shell history:
+
+```bash
+docker run --rm -it httpd:2.4-alpine htpasswd -nBC 12 alice
+```
+
+Copy the part after `alice:` into `password_hash`. The bcrypt cost must be between 10 and 14. In a Compose file, write every `$` as `$$`. Agent IDs must exist in the policy file, or the gateway does not start.
+
+Use a long random password: there is no MFA. Sign-in attempts are limited to 10 per username, then one every 10 seconds. Removing an approver does not revoke the sessions they approved.
 
 ## Observability Reference
 

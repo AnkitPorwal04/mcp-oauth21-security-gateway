@@ -63,6 +63,10 @@ resource "aws_ecs_task_definition" "gateway" {
           name      = "GATEWAY_TRACE_KEK"
           valueFrom = aws_secretsmanager_secret_version.trace_kek.secret_arn
         },
+        {
+          name      = "GATEWAY_APPROVERS"
+          valueFrom = aws_secretsmanager_secret_version.approvers.secret_arn
+        },
       ]
 
       linuxParameters = {

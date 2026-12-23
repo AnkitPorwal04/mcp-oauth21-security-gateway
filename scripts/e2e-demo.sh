@@ -71,6 +71,8 @@ generate_key() {
   openssl rand -base64 32 | tr '+/' '-_' | tr -d '=' | tr -d '\r\n'
 }
 
+# bcrypt hash of the local-only password used in step 1.
+APPROVERS='[{"username":"alice","password_hash":"$2y$10$eqUh5VVC9ZKx0uo9TaTnpu4mqu/z5v6XTjn7RE6NHJNMQf28MTM9u","agents":["support-triage"]}]'
 JWT_PRIVATE_KEY="$(generate_key)"
 TRACE_KEK="$(generate_key)"
 CODE_VERIFIER="$(generate_key)"
@@ -108,6 +110,7 @@ GATEWAY_POLICY_PATH="$ROOT_DIR/configs/policy.example.json" \
 GATEWAY_JWT_PRIVATE_KEY="$JWT_PRIVATE_KEY" \
 GATEWAY_TRACE_KEK="$TRACE_KEK" \
 GATEWAY_TRACE_KEY_ID="local-e2e-demo" \
+GATEWAY_APPROVERS="$APPROVERS" \
 OTEL_EXPORTER_OTLP_ENDPOINT="" \
 "$GATEWAY_BIN" >"$WORK_DIR/gateway.log" 2>&1 &
 GATEWAY_PID=$!
@@ -154,9 +157,12 @@ json_string_field() {
   printf '%s' "$1" | sed -n "s/.*\"$2\":\"\([^\"]*\)\".*/\1/p"
 }
 
-echo "1) OAuth 2.1 authorize (PKCE S256) -> 302 with single-use code"
+echo "1) OAuth 2.1 authorize (PKCE S256): approver signs in -> 303 with single-use code"
 AUTH_HEADERS="$WORK_DIR/auth.headers"
-curl -sS -D "$AUTH_HEADERS" -o /dev/null -G "${BASE_URL}/oauth/authorize" \
+curl -sS -D "$AUTH_HEADERS" -o /dev/null -X POST "${BASE_URL}/oauth/authorize" \
+  --data-urlencode "username=alice" \
+  --data-urlencode "password=local-dev-only" \
+  --data-urlencode "decision=approve" \
   --data-urlencode "response_type=code" \
   --data-urlencode "client_id=support-triage-client" \
   --data-urlencode "redirect_uri=${REDIRECT_URI}" \
@@ -249,7 +255,7 @@ printf '%s' "$METRICS_BODY" | grep -Fq 'gateway_http_requests_total' || fail "me
 printf '%s' "$METRICS_BODY" | grep -Fq 'gateway_audit_operations_total{operation="encrypt",outcome="success"}' || fail "metrics missing audit encryption counter"
 
 echo "e2e_demo=PASS"
-echo "authorize=302_code_issued"
+echo "authorize=303_code_issued"
 echo "token_exchange=200_tokens_issued"
 echo "mcp_tools_call=200_allowed_and_audited"
 echo "refresh_rotation=200_new_refresh_token"

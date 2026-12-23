@@ -54,13 +54,11 @@ paths:
     get:
       tags: [OAuth]
       operationId: authorize
-      summary: Start an OAuth 2.1 authorization-code flow with PKCE S256
+      summary: Show the sign-in and approval page for an authorization request
       description: |
         Validates the client, redirect URI, requested scopes, resource indicator,
-        and mandatory PKCE S256 challenge. On success, redirects the user agent
-        to the registered redirect URI with a single-use authorization code and
-        the original state value. The authorization code is bound to the client,
-        redirect URI, resource, and PKCE challenge.
+        and mandatory PKCE S256 challenge, then shows an approver what the client
+        is asking for. The page posts the approver's decision back to this path.
       parameters:
         - name: response_type
           in: query
@@ -128,19 +126,18 @@ paths:
             type: string
             format: uri
       responses:
-        '302':
-          description: Redirect to the validated redirect URI with a single-use authorization code.
+        '200':
+          description: Sign-in and approval page. No code is issued yet.
           headers:
-            Location:
-              description: Redirect URI containing the authorization code and original state.
-              schema:
-                type: string
-                format: uri
             Cache-Control:
-              description: Prevents caching of authorization redirects.
+              description: Prevents caching of the page.
               schema:
                 type: string
                 const: no-store
+          content:
+            text/html:
+              schema:
+                type: string
         '400':
           description: Invalid request, unsupported response type, invalid PKCE challenge, invalid audience, or invalid scope.
           content:
@@ -156,12 +153,13 @@ paths:
     post:
       tags: [OAuth]
       operationId: authorizePost
-      summary: Start an OAuth 2.1 authorization-code flow with a form POST
+      summary: Submit the approver's sign-in and decision
       description: |
-        Form-encoded variant of GET /oauth/authorize. Validates the registered
-        client, exact redirect URI, mandatory PKCE S256 challenge, explicit
-        resource/audience, and requested scopes before redirecting with a
-        single-use authorization code.
+        Repeats every check of GET /oauth/authorize. An approval also needs the
+        username and password of an approver who may approve the client's agent.
+        It redirects with a single-use authorization code bound to the client,
+        redirect URI, resource, and PKCE challenge. A denial needs no sign-in and
+        redirects with error=access_denied.
       requestBody:
         required: true
         content:
@@ -169,11 +167,11 @@ paths:
             schema:
               $ref: '#/components/schemas/AuthorizeRequest'
       responses:
-        '302':
-          description: Redirect to the validated redirect URI with a single-use authorization code.
+        '303':
+          description: Redirect to the validated redirect URI with a single-use authorization code, or with error=access_denied.
           headers:
             Location:
-              description: Redirect URI containing the authorization code and original state.
+              description: Redirect URI containing the authorization code or error, and the original state.
               schema:
                 type: string
                 format: uri
@@ -188,6 +186,24 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '403':
+          description: Sign-in failed, or the approver may not approve this agent. Shows the page again.
+          content:
+            text/html:
+              schema:
+                type: string
+        '429':
+          description: Too many sign-in attempts for this username. Shows the page again.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            text/html:
+              schema:
+                type: string
         '500':
           description: Unexpected server error.
           content:
@@ -558,6 +574,7 @@ components:
         - resource
         - code_challenge
         - code_challenge_method
+        - decision
       properties:
         response_type:
           type: string
@@ -588,6 +605,17 @@ components:
         code_challenge_method:
           type: string
           enum: [S256]
+        username:
+          type: string
+          maxLength: 128
+          description: Approver's username. Required when decision is approve.
+        password:
+          type: string
+          format: password
+          description: Approver's password. Required when decision is approve.
+        decision:
+          type: string
+          enum: [approve, deny]
       additionalProperties: false
     AuthorizationServerMetadata:
       type: object

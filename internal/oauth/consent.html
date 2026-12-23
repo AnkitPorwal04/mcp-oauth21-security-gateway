@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Approve access</title>
+<style>{{.Style}}</style>
+</head>
+<body>
+<main>
+<h1>{{.Prompt.ClientName}} wants to act as {{.Prompt.AgentID}}</h1>
+<p>Approve this only if you started it yourself.</p>
+<dl>
+<dt>Client ID</dt><dd>{{.Request.ClientID}}</dd>
+<dt>Permissions</dt><dd>{{range .Prompt.Scopes}}{{.}}<br>{{end}}</dd>
+<dt>Server</dt><dd>{{.Request.Resource}}</dd>
+<dt>Returns to</dt><dd>{{.Request.RedirectURI}}</dd>
+</dl>
+{{with .Error}}<p class="error" role="alert">{{.}}</p>{{end}}
+<form method="post" action="authorize">
+<input type="hidden" name="response_type" value="{{.Request.ResponseType}}">
+<input type="hidden" name="client_id" value="{{.Request.ClientID}}">
+<input type="hidden" name="redirect_uri" value="{{.Request.RedirectURI}}">
+<input type="hidden" name="scope" value="{{.Request.Scope}}">
+<input type="hidden" name="state" value="{{.Request.State}}">
+<input type="hidden" name="code_challenge" value="{{.Request.CodeChallenge}}">
+<input type="hidden" name="code_challenge_method" value="{{.Request.CodeChallengeMethod}}">
+<input type="hidden" name="resource" value="{{.Request.Resource}}">
+<label>Username <input name="username" value="{{.Username}}" autocomplete="username" autocapitalize="none" maxlength="128" required></label>
+<label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+<button name="decision" value="approve">Approve</button>
+<button name="decision" value="deny" formnovalidate>Deny</button>
+</form>
+</main>
+</body>
+</html>

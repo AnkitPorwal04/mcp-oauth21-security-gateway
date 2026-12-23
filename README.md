@@ -7,7 +7,7 @@ A Go gateway that sits between AI agents and an MCP server. Agents get short-liv
 [![CI](https://github.com/kpdagrt22/mcp-oauth21-security-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/kpdagrt22/mcp-oauth21-security-gateway/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-> **Status: a tested lab project, not ready for production.** The authorization endpoint does not ask anyone to log in yet. Read [the limitations](#limitations) before you expose it to a network.
+> **Status: a tested lab project, not ready for production.** It has no single sign-on or MFA, and most MCP clients cannot connect to it yet. Read [the limitations](#limitations) before you expose it to a network.
 
 ## Try it
 
@@ -21,7 +21,8 @@ docker compose -f demo/compose.yaml up --build --exit-code-from demo
 
 ```text
 MCP OAuth 2.1 gateway demo: agent "support-triage", tenant "acme-dev"
-  Agent logs in with OAuth 2.1 + PKCE          tokens issued
+  Someone asks for a token without signing in  403 DENIED
+  An approver signs in and approves the agent  tokens issued
   Reads a ticket of its own tenant             200 ALLOWED
   Reads a ticket of another tenant             403 DENIED
   Issues a refund it has no permission for     403 DENIED
@@ -55,6 +56,7 @@ Tools are denied unless a rule allows them, and a matching deny always wins. Thi
 
 ## What it does
 
+- **A person approves each agent.** Nobody gets a token until a listed approver signs in and approves that agent.
 - **Tokens bound to one agent and one server.** OAuth 2.1 with PKCE `S256`, RFC 8707 audience checks and Ed25519-signed JWTs that expire after 15 minutes.
 - **Stolen refresh tokens stop working.** Every refresh rotates the token. Reusing an old one revokes the whole session, including access tokens already issued.
 - **Policy per tool.** Scopes, roles, conditions on the arguments, and rate limits.
@@ -63,7 +65,7 @@ Tools are denied unless a rule allows them, and a matching deny always wins. Thi
 
 ## Limitations
 
-- **No login or consent step.** `/oauth/authorize` issues a code to any caller that knows a registered `client_id` and redirect URI. Until that changes, only trusted callers may reach this endpoint.
+- **Password sign-in only.** Approvers are listed in an environment variable. There is no single sign-on or MFA yet.
 - **Most off-the-shelf MCP clients cannot connect yet.** The gateway has no protected-resource metadata (RFC 9728) and no dynamic client registration, so clients cannot discover it.
 - **JSON responses only.** Upstream servers that answer with an event stream or need an MCP session ID are not supported.
 - **Only five MCP methods pass:** `initialize`, `notifications/initialized`, `ping`, `tools/list` and `tools/call`. `tools/list` is not filtered by policy.

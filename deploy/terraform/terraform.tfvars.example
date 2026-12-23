@@ -23,6 +23,9 @@ interface_endpoint_ids = {
   "sts"     = "<project1-sts-vpce-id>"
 }
 
+# Set the approvers in the environment instead of this file:
+#   export TF_VAR_approvers='[{"username":"alice","password_hash":"<bcrypt hash>","agents":["support-triage"]}]'
+
 # Public HTTPS ingress (ALB listens on 443 only).
 acm_certificate_arn   = "<acm-certificate-arn-for-gateway-hostname>"
 allowed_ingress_cidrs = ["0.0.0.0/0"]
