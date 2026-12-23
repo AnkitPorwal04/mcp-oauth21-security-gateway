@@ -138,7 +138,7 @@ curl -s -o /dev/null -w 'public=%{http_code}\n' 'http://127.0.0.1:18080/metrics'
 curl -sS 'http://127.0.0.1:19090/metrics' | grep -E '^gateway_'
 ```
 
-The `cmd/dev-upstream` server is a loopback-only development mock; for a real MCP server set `GATEWAY_UPSTREAM_MCP_URL` to its HTTPS endpoint. The example policy (`configs/policy.example.json`) permits `tickets.read` for `support-triage` when `agent.attributes.tenant == arguments.tenant`, with argument redaction and rate limiting.
+The `cmd/dev-upstream` server is a loopback-only development mock; for a real MCP server set `GATEWAY_UPSTREAM_MCP_URL` to its HTTPS endpoint. To use a ready-made client instead of `curl`, see [Connect an MCP client](connect-a-client.md). The example policy (`configs/policy.example.json`) permits `tickets.read` for `support-triage` when `agent.attributes.tenant == arguments.tenant`, with argument redaction and rate limiting.
 
 ## CI & Security Gates
 

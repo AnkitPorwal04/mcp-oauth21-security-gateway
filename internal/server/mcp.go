@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"strconv"
@@ -23,8 +24,10 @@ import (
 
 var allowedLifecycleMethods = map[string]struct{}{
 	"initialize":                {},
+	"notifications/cancelled":   {},
 	"notifications/initialized": {},
 	"ping":                      {},
+	"server/discover":           {},
 	"tools/list":                {},
 }
 
@@ -167,14 +170,22 @@ func (s *Server) forwardMCP(w http.ResponseWriter, r *http.Request, request *gua
 		return
 	}
 
+	headers, err := forwardedHeaders(r, request, toolName)
+	if err != nil {
+		s.deps.Telemetry.MCPDecision("invalid_request")
+		writeRPCError(w, http.StatusBadRequest, request.ID, rpcHeaderMismatch, "Header mismatch: "+err.Error())
+		return
+	}
+
 	upstreamReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, s.deps.UpstreamURL.String(), bytes.NewReader(request.Raw))
 	if err != nil {
 		s.deps.Telemetry.MCPDecision("upstream_error")
 		problem.WriteStatus(w, http.StatusInternalServerError, "upstream_request_failed", "Internal Server Error", "The upstream request could not be created.")
 		return
 	}
+	upstreamReq.Header = headers
 	upstreamReq.Header.Set("Content-Type", "application/json")
-	upstreamReq.Header.Set("Accept", "application/json")
+	upstreamReq.Header.Set("Accept", "application/json, text/event-stream")
 
 	ctx, span := s.deps.Telemetry.Start(r.Context(), "mcp.upstream.request", trace.SpanKindClient,
 		attribute.String("server.address", s.deps.UpstreamURL.Hostname()),
@@ -198,7 +209,7 @@ func (s *Server) forwardMCP(w http.ResponseWriter, r *http.Request, request *gua
 	observability.InjectTraceContext(ctx, upstreamReq.Header)
 
 	// The upstream URL is operator configuration validated at startup, never
-	// user-controlled input; the request body is the only forwarded request data.
+	// user-controlled input. Only the request body and the MCP headers are forwarded.
 	resp, err := s.deps.UpstreamClient.Do(upstreamReq) //nolint:gosec // G704 false positive: URL is trusted validated GATEWAY_UPSTREAM_MCP_URL config.
 	if err != nil {
 		status := http.StatusBadGateway
@@ -225,8 +236,14 @@ func (s *Server) forwardMCP(w http.ResponseWriter, r *http.Request, request *gua
 	statusCode = resp.StatusCode
 
 	limit := s.deps.Decoder.MaxBytes()
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	body, readErr := readUpstreamBody(resp, request, limit)
 	closeErr := resp.Body.Close()
+	if errors.Is(readErr, guardrails.ErrResponseTooLarge) {
+		outcome = "response_too_large"
+		s.deps.Telemetry.MCPDecision("upstream_error")
+		problem.WriteStatus(w, http.StatusBadGateway, "upstream_response_too_large", "Bad Gateway", "The upstream MCP response exceeds the configured limit.")
+		return
+	}
 	if readErr != nil {
 		outcome = "read_error"
 		s.deps.Telemetry.MCPDecision("upstream_error")
@@ -236,12 +253,6 @@ func (s *Server) forwardMCP(w http.ResponseWriter, r *http.Request, request *gua
 	}
 	if closeErr != nil {
 		s.logger.WarnContext(ctx, "failed to close upstream MCP response body", "agent_id", principal.Agent.ID, "error", closeErr)
-	}
-	if int64(len(body)) > limit {
-		outcome = "response_too_large"
-		s.deps.Telemetry.MCPDecision("upstream_error")
-		problem.WriteStatus(w, http.StatusBadGateway, "upstream_response_too_large", "Bad Gateway", "The upstream MCP response exceeds the configured limit.")
-		return
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		outcome = "http_error"
@@ -253,6 +264,12 @@ func (s *Server) forwardMCP(w http.ResponseWriter, r *http.Request, request *gua
 			"upstream_status": resp.StatusCode,
 			"request":         s.requestTrace(request, toolName, arguments),
 		})
+		// Clients need these two to negotiate a version, notice an unsupported
+		// method and replace an expired session.
+		if (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusNotFound) && guardrails.IsRPCError(body, request.ID) {
+			writeRPCBody(w, resp.StatusCode, body)
+			return
+		}
 		problem.WriteStatus(w, http.StatusBadGateway, "upstream_error", "Bad Gateway", "The upstream MCP server returned an error.")
 		return
 	}
@@ -313,13 +330,27 @@ func (s *Server) forwardMCP(w http.ResponseWriter, r *http.Request, request *gua
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusOK)
-	if _, err := w.Write(body); err != nil {
-		s.logger.WarnContext(ctx, "failed to write upstream response", "agent_id", principal.Agent.ID, "error", err)
+	if sessionID := resp.Header.Get(headerSessionID); sessionID != "" {
+		w.Header().Set(headerSessionID, sessionID)
 	}
+	writeRPCBody(w, http.StatusOK, body)
+}
+
+// readUpstreamBody returns the JSON body of a response. For an event stream,
+// that is the message that answers the request.
+func readUpstreamBody(resp *http.Response, request *guardrails.RPCRequest, limit int64) ([]byte, error) {
+	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err == nil && mediaType == "text/event-stream" && !request.IsNotification() {
+		return guardrails.ReadSSEResponse(resp.Body, request.ID, limit)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > limit {
+		return nil, guardrails.ErrResponseTooLarge
+	}
+	return body, nil
 }
 
 func methodLabel(method string) string {

@@ -29,6 +29,8 @@ func NewHandler(svc *Service) (*Handler, error) {
 // Register installs all OAuth routes on mux.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /.well-known/oauth-authorization-server", h.HandleMetadata)
+	mux.HandleFunc("GET "+protectedResourcePath, h.HandleProtectedResourceMetadata)
+	mux.HandleFunc("GET "+protectedResourcePath+"/", h.HandleProtectedResourceMetadata)
 	mux.HandleFunc("GET /oauth/authorize", h.HandleConsent)
 	mux.HandleFunc("POST /oauth/authorize", h.HandleAuthorize)
 	mux.HandleFunc("POST /oauth/token", h.HandleToken)
@@ -37,11 +39,33 @@ func (h *Handler) Register(mux *http.ServeMux) {
 
 // HandleMetadata serves authorization server metadata.
 func (h *Handler) HandleMetadata(w http.ResponseWriter, _ *http.Request) {
+	writeMetadata(w, h.svc.Metadata())
+}
+
+// HandleProtectedResourceMetadata serves RFC 9728 metadata for the MCP
+// endpoint, both at the path derived from its URL and at the root.
+func (h *Handler) HandleProtectedResourceMetadata(w http.ResponseWriter, r *http.Request) {
+	metadata := h.svc.ProtectedResourceMetadata()
+	if r.URL.Path != protectedResourcePath {
+		canonical, err := ProtectedResourceMetadataURL(metadata.Resource)
+		if err != nil {
+			h.writeError(w, err)
+			return
+		}
+		if parsed, err := url.Parse(canonical); err != nil || parsed.Path != r.URL.Path {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	writeMetadata(w, metadata)
+}
+
+func writeMetadata(w http.ResponseWriter, metadata any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
-	if err := json.NewEncoder(w).Encode(h.svc.Metadata()); err != nil {
+	if err := json.NewEncoder(w).Encode(metadata); err != nil {
 		return
 	}
 }

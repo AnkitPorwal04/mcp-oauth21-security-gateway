@@ -342,6 +342,13 @@ func TestOAuthDiscoveryAndAuthorizeContract(t *testing.T) {
 		"token_endpoint_auth_methods_supported",
 	)
 
+	resource := requireOperation(t, doc, "/.well-known/oauth-protected-resource/mcp", "get")
+	resourceMetadata := requireSchemaRef(t, doc, requireResponseSchema(t, resource, "200", "application/json"), "#/components/schemas/ProtectedResourceMetadata")
+	requireContainsAll(t, "ProtectedResourceMetadata.required",
+		requireStringList(t, resourceMetadata, "required"),
+		"resource", "authorization_servers", "bearer_methods_supported",
+	)
+
 	challengeMethods := nestedSchema(t, schemaProperty(t, metadata, "code_challenge_methods_supported"), "items")
 	if challengeMethods["const"] != "S256" {
 		t.Errorf("code_challenge_methods_supported.items.const = %v, want S256", challengeMethods["const"])
@@ -579,6 +586,12 @@ func TestMCPProxyContract(t *testing.T) {
 		"code", "message",
 	)
 
+	for _, status := range []string{"400", "404"} {
+		requireSchemaRef(t, doc, requireResponseSchema(t, mcp, status, "application/json"), "#/components/schemas/JsonRpcErrorResponse")
+	}
+	for _, name := range []string{"Mcp-Session-Id", "MCP-Protocol-Version", "Mcp-Method", "Mcp-Name"} {
+		requireParameter(t, mcp, name, "header")
+	}
 	if _, ok := mcp.Responses["202"]; !ok {
 		t.Error("/mcp must define 202 for JSON-RPC notifications")
 	}

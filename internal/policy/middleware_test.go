@@ -180,8 +180,12 @@ func TestAuthenticatorRejectsInvalidTokens(t *testing.T) {
 			if called {
 				t.Fatal("next handler was called for invalid token")
 			}
-			if got := rec.Header().Get("WWW-Authenticate"); !strings.Contains(got, "Bearer") {
-				t.Errorf("WWW-Authenticate = %q, want Bearer challenge", got)
+			got := rec.Header().Get("WWW-Authenticate")
+			if !strings.HasPrefix(got, "Bearer ") || !strings.Contains(got, `/.well-known/oauth-protected-resource/mcp"`) {
+				t.Errorf("WWW-Authenticate = %q, want Bearer challenge with resource_metadata", got)
+			}
+			if sent := len(req.Header.Values("Authorization")) > 0; strings.Contains(got, `error="invalid_token"`) != sent {
+				t.Errorf("WWW-Authenticate = %q, credentials sent = %v", got, sent)
 			}
 			if got := rec.Header().Get("Content-Type"); got != "application/problem+json" {
 				t.Errorf("Content-Type = %q, want application/problem+json", got)

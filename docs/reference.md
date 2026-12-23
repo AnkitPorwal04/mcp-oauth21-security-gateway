@@ -5,7 +5,8 @@
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/.well-known/oauth-authorization-server` | OAuth metadata (`S256` only, public clients `none`) |
-| `GET` | `/oauth/authorize` | Validate client, exact redirect URI, PKCE S256, resource/audience, scopes; show the approval page |
+| `GET` | `/.well-known/oauth-protected-resource/mcp` | Tells MCP clients which authorization server to use (RFC 9728). Also served without the `/mcp` suffix, which follows the path of `GATEWAY_AUDIENCE` |
+| `GET` | `/oauth/authorize` | Validate client, registered redirect URI (any port on loopback), PKCE S256, resource/audience, scopes; show the approval page |
 | `POST` | `/oauth/authorize` | Repeat those checks, verify the approver's sign-in, then return `303` with a single-use code (or `error=access_denied`) |
 | `POST` | `/oauth/token` | `authorization_code` exchange and rotating `refresh_token` grants |
 | `POST` | `/oauth/revoke` | Idempotent refresh-token family revocation (`200` regardless of token state) |
@@ -15,6 +16,17 @@
 | `GET` | `/metrics` | Prometheus exposition on the **dedicated internal listener** only (`GATEWAY_METRICS_ADDR`, default `:9090`); public listener returns `404` |
 
 [`api/openapi.yaml`](../api/openapi.yaml) is the OpenAPI 3.1.0 contract. Dynamic client registration is out of scope; operators provision rows in `oauth_clients` (or `Store.CreateClient` in memory tests). Clients are public agent clients identified by `client_id`, bound to one policy `agent_id`, and constrained by `redirect_uris`, `allowed_audiences`, and `allowed_scopes`.
+
+### What `/mcp` forwards
+
+- **Methods:** `initialize`, `server/discover`, `notifications/initialized`, `notifications/cancelled`, `ping`, `tools/list`, and `tools/call` if the policy allows it. Everything else gets `403 method_denied`.
+- **Request headers:** `Mcp-Session-Id`, `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name` and `Mcp-Param-*`, plus trace context. `Authorization`, cookies and all others stay behind.
+- **Mismatched headers:** if `Mcp-Method` or `Mcp-Name` differs from the body, or one of these headers is repeated, the answer is `400` with JSON-RPC error `-32020`. `Mcp-Param-*` values are not compared with the arguments, so the policy does not cover them. The MCP server must reject a mismatch, as the MCP spec requires.
+- **Responses:** the client always gets JSON. From an event stream, the gateway returns the message that answers the request and drops the rest.
+- **Upstream errors:** `400` and `404` pass through when the body is a JSON-RPC error, so that clients can negotiate a version or start a new session. Other errors become `502`.
+- **Origin:** a request with an `Origin` header from another site gets `403 origin_denied`.
+
+Sessions belong to the MCP server. The gateway does not tie an `Mcp-Session-Id` to an agent.
 
 ## Configuration
 

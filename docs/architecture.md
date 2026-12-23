@@ -78,6 +78,9 @@ flowchart LR
 | Forged/`alg:none`/tampered JWT | Fixed `EdDSA`/`JWT` header, ed25519 signature verified before claims; `iss`, `aud`, `exp`, `iat`, `jti`, `scope`, `agent_id`, `sid`, `client_id` validated | `internal/oauth/jwt_test.go`, `internal/policy/middleware_test.go` |
 | Unbound agent or scope escalation | Client bound to one `agent_id`; agent must exist with `subject == agent:<id>`; token scopes must be subset of agent policy scopes | `internal/policy/middleware.go`, `internal/policy/policy_test.go` |
 | Arbitrary MCP method proxying | Default-deny method allowlist; `tools/call` goes through policy; unknown methods return `403 method_denied` and are encrypted-audited | `internal/server/mcp.go`, `internal/server/observability_test.go` |
+| Policy bypass through MCP headers that differ from the body | `Mcp-Method` and `Mcp-Name` must match the body, repeated MCP headers are refused; only MCP headers are forwarded | `internal/server/headers.go`, `internal/server/client_compat_test.go` |
+| DNS rebinding from a browser | Requests with a foreign `Origin` header are refused before authentication | `internal/server/origin.go` |
+| Authorization server mix-up | `iss` in every authorization response (RFC 9207) | `internal/oauth/service.go` |
 | Tool authorization bypass / order confusion | All matching rules evaluated; any matching `deny` overrides `allow`; default deny; required scopes and roles enforced | `internal/policy/policy.go`, `internal/policy/condition.go` |
 | Slowloris / oversized body / malformed JSON-RPC | `http.Server` timeouts; `http.MaxBytesReader` (413); strict JSON-RPC envelope/response validation (400/502) | `internal/server/server.go`, `internal/guardrails/jsonrpc.go` |
 | Tool abuse / resource exhaustion | Per-agent/per-tool token-bucket limiter returning `429` + `Retry-After` | `internal/guardrails/ratelimit.go`, `internal/server/mcp_test.go` |
@@ -97,14 +100,17 @@ sequenceDiagram
     actor Approver
     participant GW as Gateway
     participant DB as PostgreSQL
-    Agent->>Approver: Open /oauth/authorize (client_id, exact redirect_uri, PKCE S256, resource, scope)
+    Agent->>GW: POST /mcp without a token
+    GW-->>Agent: 401 with the URL of the protected resource metadata
+    Agent->>GW: GET resource metadata, then authorization server metadata
+    Agent->>Approver: Open /oauth/authorize (client_id, registered redirect_uri, PKCE S256, resource, scope)
     Approver->>GW: GET /oauth/authorize
     GW->>DB: Load oauth_clients + verify agent binding/scopes/audience
     GW-->>Approver: Approval page
     Approver->>GW: POST username, password, decision
     GW->>DB: Audit oauth.authorize.approved
     GW->>DB: Store SHA-256(auth code), challenge, audience, scopes
-    GW-->>Agent: 303 redirect_uri?code=...&state=... (through the browser)
+    GW-->>Agent: 303 redirect_uri?code=...&iss=...&state=... (through the browser)
     Agent->>GW: POST /oauth/token (code, code_verifier, redirect_uri, client_id)
     GW->>DB: Atomic ConsumeAuthCode (single use, binds family_id)
     GW->>GW: Verify PKCE S256 constant-time, then sign Ed25519 JWT (iss,sub,aud,exp,iat,jti,scope,agent_id,sid,client_id)
@@ -146,7 +152,7 @@ sequenceDiagram
     end
     Guard->>Proxy: Validated JSON-RPC envelope
     Proxy->>Up: POST upstream + traceparent (no Authorization)
-    Up-->>Proxy: JSON-RPC response
+    Up-->>Proxy: JSON-RPC response (JSON or event stream)
     Proxy->>Proxy: Validate JSON-RPC response + scrub trace copy
     Proxy->>Audit: audit.record -> audit.encrypt -> audit.persist
     Audit-->>Proxy: encrypted row stored

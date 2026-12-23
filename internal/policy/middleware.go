@@ -38,6 +38,7 @@ type Authenticator struct {
 	verifier  oauth.AccessTokenVerifier
 	sessions  SessionChecker
 	audience  string
+	challenge string
 	telemetry *observability.Telemetry
 	now       func() time.Time
 }
@@ -62,12 +63,17 @@ func NewAuthenticator(p *Policy, verifier oauth.AccessTokenVerifier, sessions Se
 	if strings.TrimSpace(audience) == "" {
 		return nil, errors.New("policy: audience is required")
 	}
+	metadataURL, err := oauth.ProtectedResourceMetadataURL(audience)
+	if err != nil {
+		return nil, fmt.Errorf("policy: audience: %w", err)
+	}
 	return &Authenticator{
-		policy:   p,
-		verifier: verifier,
-		sessions: sessions,
-		audience: audience,
-		now:      time.Now,
+		policy:    p,
+		verifier:  verifier,
+		sessions:  sessions,
+		audience:  audience,
+		challenge: `Bearer realm="mcp-gateway", resource_metadata="` + metadataURL + `"`,
+		now:       time.Now,
 	}, nil
 }
 
@@ -86,7 +92,12 @@ func (a *Authenticator) Require(next http.Handler) http.Handler {
 				return
 			}
 			a.telemetry.MCPDecision("deny")
-			w.Header().Set("WWW-Authenticate", `Bearer realm="mcp-gateway", error="invalid_token"`)
+			challenge := a.challenge
+			// A request without credentials gets no error code (RFC 6750).
+			if len(r.Header.Values("Authorization")) > 0 {
+				challenge += `, error="invalid_token"`
+			}
+			w.Header().Set("WWW-Authenticate", challenge)
 			problem.WriteStatus(w, http.StatusUnauthorized, "invalid_token", "Unauthorized", "A valid bound-agent bearer token is required.")
 			return
 		}

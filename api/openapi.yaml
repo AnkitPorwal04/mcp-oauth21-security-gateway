@@ -50,6 +50,22 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /.well-known/oauth-protected-resource/mcp:
+    get:
+      tags: [OAuth]
+      operationId: getProtectedResourceMetadata
+      summary: Retrieve OAuth protected resource metadata
+      description: |
+        Publishes RFC 9728 metadata so that MCP clients can find the
+        authorization server. The suffix after the well-known path is the path
+        of the configured audience. The same document is served without it.
+      responses:
+        '200':
+          description: Protected resource metadata.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProtectedResourceMetadata'
   /oauth/authorize:
     get:
       tags: [OAuth]
@@ -78,7 +94,9 @@ paths:
         - name: redirect_uri
           in: query
           required: true
-          description: Registered redirect URI that receives the authorization code.
+          description: |
+            Registered redirect URI that receives the authorization code. The
+            port may differ from the registered one on loopback hosts.
           schema:
             type: string
             format: uri
@@ -171,7 +189,7 @@ paths:
           description: Redirect to the validated redirect URI with a single-use authorization code, or with error=access_denied.
           headers:
             Location:
-              description: Redirect URI containing the authorization code or error, and the original state.
+              description: Redirect URI containing the authorization code or error, the issuer, and the original state.
               schema:
                 type: string
                 format: uri
@@ -349,8 +367,8 @@ paths:
       description: |
         Authenticates the bearer access token, resolves the bound agent
         identity, and enforces a default-deny JSON-RPC method allowlist.
-        Lifecycle/discovery methods (initialize, notifications/initialized,
-        ping, tools/list) are explicitly allowlisted; tools/call is evaluated
+        Lifecycle/discovery methods (initialize, server/discover,
+        notifications/initialized, notifications/cancelled, ping, tools/list) are explicitly allowlisted; tools/call is evaluated
         by the explicit-deny-overrides-allow RBAC/ABAC policy engine with
         per-tool rate limits. Unknown or unlisted methods are rejected with 403
         and recorded in the encrypted append-only audit log. Argument
@@ -362,9 +380,35 @@ paths:
         RFC 9457 Problem Details. For authenticated requests with a JSON-RPC id,
         valid upstream JSON-RPC responses are returned with HTTP 200. Requests
         without an id are JSON-RPC notifications and receive 202 Accepted when
-        forwarded.
+        forwarded. An upstream event stream is reduced to the message that
+        answers the request.
       security:
         - bearerAuth: []
+      parameters:
+        - name: Mcp-Session-Id
+          in: header
+          required: false
+          description: Session issued by the upstream MCP server. Forwarded unchanged.
+          schema:
+            type: string
+        - name: MCP-Protocol-Version
+          in: header
+          required: false
+          description: MCP version in use. Forwarded unchanged.
+          schema:
+            type: string
+        - name: Mcp-Method
+          in: header
+          required: false
+          description: Must equal the method in the body.
+          schema:
+            type: string
+        - name: Mcp-Name
+          in: header
+          required: false
+          description: Must equal the tool name in the body. May be base64-encoded as the MCP specification describes.
+          schema:
+            type: string
       requestBody:
         required: true
         content:
@@ -375,6 +419,10 @@ paths:
         '200':
           description: JSON-RPC 2.0 success or error response for a request with an id.
           headers:
+            Mcp-Session-Id:
+              description: Session issued by the upstream MCP server, if any.
+              schema:
+                type: string
             Cache-Control:
               description: Prevents caching of MCP responses.
               schema:
@@ -389,16 +437,22 @@ paths:
         '202':
           description: JSON-RPC notification accepted for forwarding; no response body.
         '400':
-          description: Malformed JSON, invalid JSON-RPC envelope, or invalid request parameters.
+          description: |
+            Malformed JSON, invalid JSON-RPC envelope, or invalid request
+            parameters. A JSON-RPC error if the MCP headers do not match the
+            body, or if the upstream server rejected the request with one.
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonRpcErrorResponse'
         '401':
           description: Missing, expired, or invalid bearer access token.
           headers:
             WWW-Authenticate:
-              description: Bearer authentication challenge.
+              description: Bearer authentication challenge with the resource_metadata URL.
               schema:
                 type: string
           content:
@@ -406,11 +460,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '403':
-          description: Authenticated agent is not permitted to invoke the requested tool, scope, or JSON-RPC method.
+          description: |
+            Authenticated agent is not permitted to invoke the requested tool,
+            scope, or JSON-RPC method, or the request came from a foreign origin.
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '404':
+          description: The upstream server does not know the session or method.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonRpcErrorResponse'
         '413':
           description: Request body exceeds the configured maximum size.
           content:
@@ -617,6 +679,29 @@ components:
           type: string
           enum: [approve, deny]
       additionalProperties: false
+    ProtectedResourceMetadata:
+      type: object
+      description: OAuth 2.0 protected resource metadata (RFC 9728).
+      required: [resource, authorization_servers, bearer_methods_supported]
+      properties:
+        resource:
+          type: string
+          format: uri
+          description: The gateway audience. Clients send it as the resource parameter.
+        authorization_servers:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: uri
+          description: Issuer of the gateway's own authorization server.
+        bearer_methods_supported:
+          type: array
+          items:
+            type: string
+            const: header
+          description: Tokens are accepted in the Authorization header only.
+      additionalProperties: true
     AuthorizationServerMetadata:
       type: object
       description: OAuth 2.1 authorization server metadata.
@@ -675,6 +760,10 @@ components:
             type: string
             const: S256
           description: PKCE S256 is required. The plain challenge method is not advertised.
+        authorization_response_iss_parameter_supported:
+          type: boolean
+          const: true
+          description: Authorization responses contain the iss parameter (RFC 9207).
         token_endpoint_auth_methods_supported:
           type: array
           minItems: 1
@@ -835,7 +924,10 @@ components:
           type: string
           const: '2.0'
         id:
-          $ref: '#/components/schemas/JsonRpcId'
+          description: Null when the upstream server rejected the HTTP request itself.
+          oneOf:
+            - $ref: '#/components/schemas/JsonRpcId'
+            - type: 'null'
         error:
           $ref: '#/components/schemas/JsonRpcError'
       additionalProperties: false
