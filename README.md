@@ -80,6 +80,8 @@ Tools are denied unless a rule allows them, and a matching deny always wins. Thi
 - **Rate limits are held in memory,** so each replica counts separately.
 - **Audit keys come from an environment variable.** There is no KMS key wrapper yet.
 
+Need more than this? See [how it compares with other MCP gateways](docs/comparison.md), including when not to use it.
+
 ## Documentation
 
 - [Connect an MCP client](docs/connect-a-client.md)
