@@ -124,6 +124,9 @@ func ParseRPCRequest(raw []byte) (*RPCRequest, error) {
 	if err := requireJSONEOF(decoder); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidJSONRPC, err)
 	}
+	if err := requireUnambiguousJSON(raw); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidJSONRPC, err)
+	}
 	if wire.JSONRPC != "2.0" {
 		return nil, fmt.Errorf("%w: jsonrpc must be 2.0", ErrInvalidJSONRPC)
 	}
@@ -221,8 +224,11 @@ func parseParams(raw json.RawMessage) (map[string]any, error) {
 	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil, fmt.Errorf("%w: params must be an object", ErrInvalidJSONRPC)
 	}
+	// Numbers keep their digits: float64 would make large IDs compare as equal.
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
 	var params map[string]any
-	if err := json.Unmarshal(raw, &params); err != nil || params == nil {
+	if err := decoder.Decode(&params); err != nil || params == nil {
 		return nil, fmt.Errorf("%w: params must be an object", ErrInvalidJSONRPC)
 	}
 	return params, nil

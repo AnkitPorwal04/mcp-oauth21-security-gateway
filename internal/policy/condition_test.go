@@ -129,3 +129,24 @@ func TestConditionEdgeCasesAndScalarEquality(t *testing.T) {
 		t.Error("numericValue(invalid json.Number) should be false")
 	}
 }
+
+func TestNumbersCompareExactly(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		left, right any
+		want        bool
+	}{
+		{json.Number("9007199254740993"), json.Number("9007199254740992"), false},
+		{json.Number("9007199254740993"), json.Number("9007199254740993"), true},
+		{json.Number("1.0"), json.Number("1"), true},
+		{json.Number("1e3"), 1000, true},
+		{json.Number("0.1"), 0.1, true},
+		{json.Number("1"), "1", false},
+	}
+	for _, tt := range tests {
+		if got := scalarEqual(tt.left, tt.right); got != tt.want {
+			t.Errorf("scalarEqual(%v, %v) = %v, want %v", tt.left, tt.right, got, tt.want)
+		}
+	}
+}

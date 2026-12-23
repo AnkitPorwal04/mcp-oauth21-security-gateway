@@ -144,7 +144,9 @@ func Load(data []byte) (*Policy, error) {
 	}
 
 	var doc Document
-	if err := json.Unmarshal(data, &doc); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&doc); err != nil {
 		return nil, fmt.Errorf("policy: decode document: %w", err)
 	}
 	if err := validateSemantics(doc); err != nil {

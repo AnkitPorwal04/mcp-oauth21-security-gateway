@@ -162,3 +162,18 @@ func TestMCPOrigin(t *testing.T) {
 		t.Errorf("upstream requests = %d, want 1", got)
 	}
 }
+
+// The upstream server parses the original bytes, so a request that parsers read
+// differently must not reach it.
+func TestMCPAmbiguousRequestIsNotForwarded(t *testing.T) {
+	t.Parallel()
+
+	env := newMCPTestEnv(t, nil, 4096, nil)
+	rec := env.postWith(t, `{"jsonrpc":"2.0","id":1,"method":"tools/call","Method":"tools/list","params":{"name":"billing.refund","arguments":{}}}`, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400", rec.Code)
+	}
+	if got := len(env.upstream.all()); got != 0 {
+		t.Errorf("upstream requests = %d, want 0", got)
+	}
+}

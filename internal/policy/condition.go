@@ -2,6 +2,8 @@ package policy
 
 import (
 	"encoding/json"
+	"fmt"
+	"math/big"
 	"reflect"
 	"strings"
 )
@@ -111,7 +113,7 @@ func scalarEqual(left, right any) bool {
 	}
 	if leftNumber, ok := numericValue(left); ok {
 		rightNumber, ok := numericValue(right)
-		return ok && leftNumber == rightNumber
+		return ok && leftNumber.Cmp(rightNumber) == 0
 	}
 	switch l := left.(type) {
 	case string:
@@ -125,36 +127,14 @@ func scalarEqual(left, right any) bool {
 	}
 }
 
-func numericValue(value any) (float64, bool) {
+// numericValue converts any JSON or Go number without losing digits.
+func numericValue(value any) (*big.Rat, bool) {
 	switch typed := value.(type) {
-	case float64:
-		return typed, true
-	case float32:
-		return float64(typed), true
-	case int:
-		return float64(typed), true
-	case int8:
-		return float64(typed), true
-	case int16:
-		return float64(typed), true
-	case int32:
-		return float64(typed), true
-	case int64:
-		return float64(typed), true
-	case uint:
-		return float64(typed), true
-	case uint8:
-		return float64(typed), true
-	case uint16:
-		return float64(typed), true
-	case uint32:
-		return float64(typed), true
-	case uint64:
-		return float64(typed), true
 	case json.Number:
-		parsed, err := typed.Float64()
-		return parsed, err == nil
+		return new(big.Rat).SetString(typed.String())
+	case float32, float64, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		return new(big.Rat).SetString(fmt.Sprint(typed))
 	default:
-		return 0, false
+		return nil, false
 	}
 }
