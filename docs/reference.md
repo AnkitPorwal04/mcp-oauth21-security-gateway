@@ -1,0 +1,78 @@
+# API, configuration and observability reference
+
+## API Surface
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/.well-known/oauth-authorization-server` | OAuth metadata (`S256` only, public clients `none`) |
+| `GET`, `POST` | `/oauth/authorize` | Validate client, exact redirect URI, PKCE S256, resource/audience, scopes; return `302` with single-use code |
+| `POST` | `/oauth/token` | `authorization_code` exchange and rotating `refresh_token` grants |
+| `POST` | `/oauth/revoke` | Idempotent refresh-token family revocation (`200` regardless of token state) |
+| `POST` | `/mcp` | Bearer-authenticated, method-allowlisted, policy-enforced MCP JSON-RPC 2.0 proxy |
+| `GET` | `/healthz` | Liveness probe (public listener) — `200 {"status":"ok"}` |
+| `GET` | `/readyz` | Readiness probe (public listener, checks store) — `200 {"status":"ready","checks":{"store":"ok"}}` or `503` |
+| `GET` | `/metrics` | Prometheus exposition on the **dedicated internal listener** only (`GATEWAY_METRICS_ADDR`, default `:9090`); public listener returns `404` |
+
+[`api/openapi.yaml`](../api/openapi.yaml) is the OpenAPI 3.1.0 contract. Dynamic client registration and a user login/consent UI are intentionally out of scope; operators provision rows in `oauth_clients` (or `Store.CreateClient` in memory tests). Clients are public agent clients identified by `client_id`, bound to one policy `agent_id`, and constrained by `redirect_uris`, `allowed_audiences`, and `allowed_scopes`.
+
+## Configuration
+
+| Environment variable | Default | Description |
+| --- | --- | --- |
+| `GATEWAY_HTTP_ADDR` | `:8080` | Public HTTP listen address (`host:port`, port `1`–`65535`) |
+| `GATEWAY_METRICS_ADDR` | `:9090` | Dedicated internal metrics listener (must differ from `GATEWAY_HTTP_ADDR`) |
+| `GATEWAY_ENV` | `development` | `development`, `test`, `staging`, `production` |
+| `GATEWAY_SHUTDOWN_TIMEOUT` | `10s` | Graceful shutdown deadline for both listeners |
+| `GATEWAY_HTTP_READ_HEADER_TIMEOUT` | `5s` | Maximum time to read request headers |
+| `GATEWAY_HTTP_READ_TIMEOUT` | `15s` | Maximum time to read the full request |
+| `GATEWAY_HTTP_WRITE_TIMEOUT` | `15s` | Maximum time to write the response |
+| `GATEWAY_HTTP_IDLE_TIMEOUT` | `60s` | Maximum idle keep-alive time |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `""` | Optional OTLP/HTTP base URL; empty = local no-export tracing |
+| `OTEL_SERVICE_NAME` | `mcp-oauth21-security-gateway` | `service.name` resource attribute |
+| `GATEWAY_DATABASE_URL` | `""` (in-memory store) | PostgreSQL DSN; required in staging/production. Startup applies pending embedded migrations. |
+| `GATEWAY_POLICY_PATH` | `configs/policy.example.json` | Policy file validated against the embedded Draft 2020-12 schema |
+| `GATEWAY_OAUTH_ISSUER` | `http://localhost:8080` | OAuth issuer URL and JWT `iss`; explicit value required in staging/production |
+| `GATEWAY_AUDIENCE` | `http://localhost:8080/mcp` | Required `resource`/JWT `aud`; explicit value required in staging/production |
+| `GATEWAY_JWT_PRIVATE_KEY` | `""` | Unpadded base64url 32-byte Ed25519 seed; required in staging/production |
+| `GATEWAY_TRACE_KEK` | `""` | Unpadded base64url 32-byte AES-256 KEK; required in staging/production |
+| `GATEWAY_TRACE_KEY_ID` | `local-dev-v1` | Key identifier stored with encrypted audit rows |
+| `GATEWAY_UPSTREAM_MCP_URL` | `""` | Upstream MCP HTTP(S) endpoint; `/mcp` returns `503` if unset; required in staging/production |
+| `GATEWAY_UPSTREAM_TIMEOUT` | `10s` | Upstream HTTP client timeout |
+| `GATEWAY_MAX_REQUEST_BYTES` | `1048576` | Maximum request and upstream response body size |
+| `GATEWAY_AUTH_CODE_TTL` | `5m` | Authorization code lifetime |
+| `GATEWAY_ACCESS_TOKEN_TTL` | `15m` | Access JWT lifetime |
+| `GATEWAY_REFRESH_TOKEN_TTL` | `720h` (30 days) | Refresh token lifetime |
+
+All durations use Go duration syntax; key material must decode to exactly 32 bytes. Invalid configuration fails startup. Development/test may generate ephemeral signing/KEK material with warnings; staging/production reject missing or default-only values.
+
+## Observability Reference
+
+### Tracing & structured logging
+
+- `internal/observability` configures an OpenTelemetry SDK `TracerProvider` with resource attributes `service.name` (`OTEL_SERVICE_NAME`, default `mcp-oauth21-security-gateway`) and `deployment.environment.name`.
+- **`OTEL_EXPORTER_OTLP_ENDPOINT` unset/empty:** safe local/no-export default — spans still generate valid W3C trace IDs and propagate `traceparent`, but no network exporter is started, so dev and distroless runtime work without a collector.
+- **`OTEL_EXPORTER_OTLP_ENDPOINT` set:** must be an `http://` or `https://` URL; OTLP/HTTP batch export posts to `<base-path>/v1/traces` (existing `/v1/traces` suffix preserved).
+- Inbound `traceparent`/`tracestate` are extracted using the W3C TraceContext propagator; outgoing upstream MCP calls inject a `traceparent` for the upstream client span.
+- Spans: `HTTP <METHOD> <route>` (server), `auth.verify`, `mcp.dispatch`, `policy.authorize`, `mcp.upstream.request` (client), `audit.record`, `audit.encrypt`, `audit.persist`, `oauth.authorize`, `oauth.token`, `oauth.revoke`.
+- `log/slog` is wrapped with `observability.NewContextHandler`, adding `trace_id` and `span_id` fields whenever logs are emitted with a span-bearing context. Request-path logs and the per-request access log use context logging; they contain only bounded fields (`method`, `route`, `status`, `duration_ms`, `trace_id`, `span_id`) and never headers, query strings, bodies, tokens, or PII.
+- Span attributes are bounded and safe: HTTP method/route/status, `auth.outcome`, `policy.decision`/`policy.reason`, `mcp.method` (allowlist label or `other`), upstream host/outcome/status, and audit event type/outcome. No raw agent IDs, token values, scopes, arguments, or queries.
+
+### Prometheus metrics
+
+The metrics server listens only on `GATEWAY_METRICS_ADDR` (default `:9090`) and serves only `GET /metrics` from a dedicated registry. The public listener does not route `/metrics`; in Terraform, port `9090` is not attached to the ALB and security-group ingress is limited to `metrics_allowed_cidrs`.
+
+| Metric | Type | Bounded labels | Meaning |
+| --- | --- | --- | --- |
+| `gateway_http_requests_total` | Counter | `method` (`GET`/`POST`/`OTHER`), `route` (`well-known`, `oauth_authorize`, `oauth_token`, `oauth_revoke`, `mcp`, `healthz`, `readyz`, `unmatched`), `status_class` (`2xx`/`3xx`/`4xx`/`5xx`/`other`) | HTTP requests on the public gateway listener |
+| `gateway_http_request_duration_seconds` | Histogram | `method`, `route` | HTTP latency on the public listener |
+| `gateway_oauth_events_total` | Counter | `event` (`authorize`, `token_issued`, `refresh_rotated`, `refresh_reuse_detected`, `revoked`, `rejected`) | OAuth 2.1 lifecycle events |
+| `gateway_oauth_rejections_total` | Counter | `reason` (bounded OAuth error codes or `other`) | Rejected OAuth requests |
+| `gateway_mcp_decisions_total` | Counter | `decision` (`allow`, `deny`, `method_denied`, `rate_limited`, `invalid_request`, `upstream_error`) | MCP proxy decisions/outcomes |
+| `gateway_audit_operations_total` | Counter | `operation` (`encrypt`, `persist`), `outcome` (`success`, `error`) | Audit encryption/persistence outcomes |
+
+Any unexpected label value is normalized to `other`/`unmatched`. Labels never include agent/user/client IDs, tool names, raw paths, arguments, query strings, or token values.
+
+### Probes
+
+- `GET /healthz` on the public listener: liveness, `200 {"status":"ok"}`, `Cache-Control: no-store`, JSON content type.
+- `GET /readyz` on the public listener: readiness, `200 {"status":"ready","checks":{"store":"ok"}}` when store connectivity succeeds, `503 {"status":"not_ready","checks":{"store":"unavailable"}}` on store ping failure. Both paths remain on the public listener (and are documented in `api/openapi.yaml`/README); `/metrics` is not.

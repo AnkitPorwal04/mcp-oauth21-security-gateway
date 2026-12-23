@@ -1,0 +1,62 @@
+# One-command local demo. Nothing is published to the host, nothing is stored,
+# and the gateway generates throwaway keys. Never reuse these settings.
+#
+#   docker compose -f demo/compose.yaml run --build --rm demo
+#   docker compose -f demo/compose.yaml down
+name: mcp-gateway-demo
+
+x-app: &app
+  image: mcp-gateway-demo
+  build:
+    context: ..
+    dockerfile: demo/Dockerfile
+  read_only: true
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: demo
+      POSTGRES_USER: demo
+      POSTGRES_PASSWORD: demo-only
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      # TCP, because the image's first-run setup server only listens on a socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "demo", "-d", "demo"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  upstream:
+    <<: *app
+    entrypoint: ["/app/dev-upstream"]
+    environment:
+      DEV_UPSTREAM_ADDR: ":9000"
+
+  gateway:
+    <<: *app
+    entrypoint: ["/app/gateway"]
+    environment:
+      GATEWAY_ENV: development
+      GATEWAY_DATABASE_URL: postgres://demo:demo-only@postgres:5432/demo?sslmode=disable
+      GATEWAY_OAUTH_ISSUER: http://gateway:8080
+      GATEWAY_AUDIENCE: http://gateway:8080/mcp
+      GATEWAY_UPSTREAM_MCP_URL: http://upstream:9000/mcp
+    depends_on:
+      postgres:
+        condition: service_healthy
+      upstream:
+        condition: service_started
+
+  demo:
+    <<: *app
+    entrypoint: ["/app/demo"]
+    environment:
+      DEMO_GATEWAY_URL: http://gateway:8080
+      DEMO_DATABASE_URL: postgres://demo:demo-only@postgres:5432/demo?sslmode=disable
+    depends_on:
+      - gateway
