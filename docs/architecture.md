@@ -78,6 +78,7 @@ flowchart LR
 | Forged/`alg:none`/tampered JWT | Fixed `EdDSA`/`JWT` header, ed25519 signature verified before claims; `iss`, `aud`, `exp`, `iat`, `jti`, `scope`, `agent_id`, `sid`, `client_id` validated | `internal/oauth/jwt_test.go`, `internal/policy/middleware_test.go` |
 | Unbound agent or scope escalation | Client bound to one `agent_id`; agent must exist with `subject == agent:<id>`; token scopes must be subset of agent policy scopes | `internal/policy/middleware.go`, `internal/policy/policy_test.go` |
 | Arbitrary MCP method proxying | Default-deny method allowlist; `tools/call` goes through policy; unknown methods return `403 method_denied` and are encrypted-audited | `internal/server/mcp.go`, `internal/server/observability_test.go` |
+| Policy bypass through JSON that parsers read differently | Unknown or differently cased envelope fields, repeated keys and invalid UTF-8 are refused with `400`; numbers are compared exactly | `internal/guardrails/strictjson.go` |
 | Policy bypass through MCP headers that differ from the body | `Mcp-Method` and `Mcp-Name` must match the body, repeated MCP headers are refused; only MCP headers are forwarded | `internal/server/headers.go`, `internal/server/client_compat_test.go` |
 | DNS rebinding from a browser | Requests with a foreign `Origin` header are refused before authentication | `internal/server/origin.go` |
 | Authorization server mix-up | `iss` in every authorization response (RFC 9207) | `internal/oauth/service.go` |

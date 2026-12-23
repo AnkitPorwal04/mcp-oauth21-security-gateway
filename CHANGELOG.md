@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.1
+
+A security fix. Everyone should upgrade from 0.1.0.
+
+- **Policy bypass (high).** An approved agent could run a tool that its policy denies, by sending a request that the gateway and the MCP server read differently, for example with both `"method"` and `"Method"`. It worked only against MCP servers that ignore unknown fields. The gateway now refuses such requests with `400`.
+- **Large numbers in policy conditions.** Whole numbers above 2^53 could count as equal when they differ in the last digits. They are now compared exactly.
+
+If you ran 0.1.0, look in the audit trail for `mcp.lifecycle.completed` events whose parameters contain a tool name. That finds the simplest form of the bypass, not every form.
+
 ## 0.1.0
 
 The first release: a gateway between AI agents and an MCP server. It decides which agent may call which tool, with which arguments, and records every call in an encrypted audit trail.
