@@ -37,9 +37,24 @@ const startupTimeout = 30 * time.Second
 
 func main() {
 	showVersion := flag.Bool("version", false, "print the version and exit")
+	var policyPath string
+	var checkPolicy bool
+	flag.Func("check-policy", "validate the specified policy file and exit", func(path string) error {
+		policyPath = path
+		checkPolicy = true
+		return nil
+	})
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(version)
+		return
+	}
+
+	if checkPolicy {
+		if _, err := policy.LoadFile(policyPath); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		return
 	}
 
