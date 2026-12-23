@@ -41,6 +41,7 @@ type capturedUpstreamRequest struct {
 	authorization string
 	contentType   string
 	traceparent   string
+	header        http.Header
 	body          string
 }
 
@@ -56,6 +57,7 @@ func (c *upstreamCapture) add(r *http.Request, body []byte) {
 		authorization: r.Header.Get("Authorization"),
 		contentType:   r.Header.Get("Content-Type"),
 		traceparent:   r.Header.Get("traceparent"),
+		header:        r.Header.Clone(),
 		body:          string(body),
 	})
 }

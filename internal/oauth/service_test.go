@@ -857,6 +857,9 @@ func TestMetadata(t *testing.T) {
 	if strings.Join(meta.TokenEndpointAuthMethodsSupported, ",") != "none" {
 		t.Errorf("client auth methods = %v", meta.TokenEndpointAuthMethodsSupported)
 	}
+	if !meta.AuthorizationResponseIssSupported {
+		t.Error("authorization_response_iss_parameter_supported = false, want true")
+	}
 	if strings.HasPrefix(meta.AuthorizationEndpoint, "//") {
 		t.Errorf("malformed endpoint = %q", meta.AuthorizationEndpoint)
 	}

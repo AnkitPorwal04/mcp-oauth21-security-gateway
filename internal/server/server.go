@@ -74,7 +74,7 @@ func New(cfg config.Config, logger *slog.Logger, deps Dependencies) *Server {
 		deps.OAuth.Register(mux)
 	}
 	if mcpDependenciesReady(deps) {
-		mux.Handle("POST /mcp", deps.Auth.Require(http.HandlerFunc(srv.handleMCP)))
+		mux.Handle("POST /mcp", srv.requireOwnOrigin(cfg.Audience, deps.Auth.Require(http.HandlerFunc(srv.handleMCP))))
 	} else {
 		mux.HandleFunc("POST /mcp", srv.handleMCPUnavailable)
 	}

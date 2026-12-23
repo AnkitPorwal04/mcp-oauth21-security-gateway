@@ -167,6 +167,9 @@ func normalizeHTTPMethod(method string) string {
 }
 
 func routeLabel(path string) string {
+	if strings.HasPrefix(path, "/.well-known/oauth-protected-resource") {
+		return "well-known"
+	}
 	switch path {
 	case "/.well-known/oauth-authorization-server":
 		return "well-known"

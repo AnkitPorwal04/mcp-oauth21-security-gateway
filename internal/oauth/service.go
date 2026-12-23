@@ -248,7 +248,7 @@ func (s *Service) Authorize(ctx context.Context, req AuthorizeRequest) (_ Author
 	}
 	return AuthorizeResult{
 		Code:        rawCode,
-		RedirectURL: redirectWith(valid.redirectURL, req.State, "code", rawCode),
+		RedirectURL: s.redirectWith(valid.redirectURL, req.State, "code", rawCode),
 	}, nil
 }
 
@@ -265,7 +265,7 @@ func (s *Service) DenyAuthorization(ctx context.Context, req AuthorizeRequest) (
 	}
 	s.telemetry.OAuthEvent("rejected")
 	s.telemetry.OAuthRejected("access_denied")
-	return redirectWith(valid.redirectURL, req.State, "error", "access_denied"), nil
+	return s.redirectWith(valid.redirectURL, req.State, "error", "access_denied"), nil
 }
 
 func (s *Service) observeAuthorizeError(span trace.Span, err error) {
@@ -279,9 +279,12 @@ func (s *Service) observeAuthorizeError(span trace.Span, err error) {
 	s.telemetry.OAuthRejected(code)
 }
 
-func redirectWith(target *url.URL, state, key, value string) string {
+// redirectWith adds the result to the redirect URI. The issuer lets the client
+// check which server answered (RFC 9207).
+func (s *Service) redirectWith(target *url.URL, state, key, value string) string {
 	query := target.Query()
 	query.Set(key, value)
+	query.Set("iss", s.cfg.Issuer)
 	if state != "" {
 		query.Set("state", state)
 	}
@@ -319,7 +322,7 @@ func (s *Service) validateAuthorization(ctx context.Context, req AuthorizeReques
 	if !client.Enabled {
 		return validatedAuthorization{}, oauthError("invalid_client", "client is disabled")
 	}
-	if !slices.Contains(client.RedirectURIs, req.RedirectURI) {
+	if !redirectURIAllowed(client.RedirectURIs, req.RedirectURI) {
 		return validatedAuthorization{}, oauthError("invalid_request", "redirect_uri is not registered for client")
 	}
 	if !slices.Contains(client.AllowedAudiences, req.Resource) {
@@ -659,6 +662,7 @@ type MetadataResponse struct {
 	GrantTypesSupported               []string `json:"grant_types_supported"`
 	CodeChallengeMethodsSupported     []string `json:"code_challenge_methods_supported"`
 	TokenEndpointAuthMethodsSupported []string `json:"token_endpoint_auth_methods_supported"`
+	AuthorizationResponseIssSupported bool     `json:"authorization_response_iss_parameter_supported"`
 }
 
 // Metadata returns authorization server metadata matching api/openapi.yaml.
@@ -673,6 +677,18 @@ func (s *Service) Metadata() MetadataResponse {
 		GrantTypesSupported:               []string{"authorization_code", "refresh_token"},
 		CodeChallengeMethodsSupported:     []string{"S256"},
 		TokenEndpointAuthMethodsSupported: []string{"none"},
+		AuthorizationResponseIssSupported: true,
+	}
+}
+
+// ProtectedResourceMetadata describes the gateway as an OAuth resource. It
+// leaves out scopes_supported so that clients do not request scopes they are
+// not allowed: without a scope, a client gets everything it may have.
+func (s *Service) ProtectedResourceMetadata() ProtectedResourceMetadata {
+	return ProtectedResourceMetadata{
+		Resource:               s.cfg.Audience,
+		AuthorizationServers:   []string{s.cfg.Issuer},
+		BearerMethodsSupported: []string{"header"},
 	}
 }
 

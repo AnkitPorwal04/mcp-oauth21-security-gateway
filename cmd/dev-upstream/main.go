@@ -119,7 +119,7 @@ func resultFor(method string, params json.RawMessage) string {
 	case "ping":
 		return `{}`
 	case "tools/list":
-		return `{"tools":[{"name":"tickets.read","description":"Development mock tool"},{"name":"tickets.update","description":"Development mock tool"}]}`
+		return `{"tools":[{"name":"tickets.read","description":"Development mock tool","inputSchema":{"type":"object"}},{"name":"tickets.update","description":"Development mock tool","inputSchema":{"type":"object"}}]}`
 	case "tools/call":
 		var call struct {
 			Name string `json:"name"`

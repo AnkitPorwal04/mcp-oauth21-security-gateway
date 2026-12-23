@@ -7,7 +7,7 @@ A Go gateway that sits between AI agents and an MCP server. Agents get short-liv
 [![CI](https://github.com/kpdagrt22/mcp-oauth21-security-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/kpdagrt22/mcp-oauth21-security-gateway/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-> **Status: a tested lab project, not ready for production.** It has no single sign-on or MFA, and most MCP clients cannot connect to it yet. Read [the limitations](#limitations) before you expose it to a network.
+> **Status: a tested lab project, not ready for production.** It has no single sign-on or MFA. Read [the limitations](#limitations) before you expose it to a network.
 
 ## Try it
 
@@ -59,6 +59,7 @@ Tools are denied unless a rule allows them, and a matching deny always wins. Thi
 - **A person approves each agent.** Nobody gets a token until a listed approver signs in and approves that agent.
 - **Tokens bound to one agent and one server.** OAuth 2.1 with PKCE `S256`, RFC 8707 audience checks and Ed25519-signed JWTs that expire after 15 minutes.
 - **Stolen refresh tokens stop working.** Every refresh rotates the token. Reusing an old one revokes the whole session, including access tokens already issued.
+- **Works with existing MCP clients.** Claude Code and the official TypeScript SDK find the sign-in page and connect. See [Connect an MCP client](docs/connect-a-client.md).
 - **Policy per tool.** Scopes, roles, conditions on the arguments, and rate limits.
 - **An audit trail you can keep.** Calls are redacted, encrypted with AES-256-GCM and written to PostgreSQL, where triggers block updates and deletes.
 - **Observable.** OpenTelemetry traces and a separate Prometheus listener, with no tokens or arguments in labels.
@@ -66,15 +67,15 @@ Tools are denied unless a rule allows them, and a matching deny always wins. Thi
 ## Limitations
 
 - **Password sign-in only.** Approvers are listed in an environment variable. There is no single sign-on or MFA yet.
-- **Most off-the-shelf MCP clients cannot connect yet.** The gateway has no protected-resource metadata (RFC 9728) and no dynamic client registration, so clients cannot discover it.
-- **JSON responses only.** Upstream servers that answer with an event stream or need an MCP session ID are not supported.
-- **Only five MCP methods pass:** `initialize`, `notifications/initialized`, `ping`, `tools/list` and `tools/call`. `tools/list` is not filtered by policy.
-- **Clients are registered by hand** in the `oauth_clients` table.
+- **Clients are registered by hand** in the `oauth_clients` table. Clients that only support dynamic registration cannot connect.
+- **Tools only.** Resources, prompts and other MCP methods are refused. `tools/list` is not filtered by policy.
+- **One answer per request.** Progress updates and requests from the server to the client are dropped.
 - **Rate limits are held in memory,** so each replica counts separately.
 - **Audit keys come from an environment variable.** There is no KMS key wrapper yet.
 
 ## Documentation
 
+- [Connect an MCP client](docs/connect-a-client.md)
 - [Architecture and threat model](docs/architecture.md), with the decision records
 - [API, configuration and observability reference](docs/reference.md)
 - [Development: step-by-step `curl` flow, tests and CI](docs/development.md)
