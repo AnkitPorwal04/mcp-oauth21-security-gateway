@@ -23,7 +23,7 @@ gofmt -s -l .          # prints nothing when the code is formatted
 go vet ./...
 golangci-lint run ./...
 go test -race ./...    # needs a C compiler
-docker compose -f demo/compose.yaml run --build --rm demo
+docker compose -f demo/compose.yaml up --build --exit-code-from demo
 ```
 
 CI runs these checks too, along with a secret scan, `govulncheck` and the Terraform checks.

@@ -129,4 +129,4 @@ jobs:
           test "${user}" = "65532:65532"
 
       - name: Run the README demo
-        run: docker compose -f demo/compose.yaml run --build --rm demo
+        run: docker compose -f demo/compose.yaml up --build --exit-code-from demo

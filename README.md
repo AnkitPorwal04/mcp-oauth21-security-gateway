@@ -16,7 +16,7 @@ You need Docker with Compose v2, nothing else. No ports are opened and nothing i
 ```bash
 git clone https://github.com/kpdagrt22/mcp-oauth21-security-gateway.git
 cd mcp-oauth21-security-gateway
-docker compose -f demo/compose.yaml run --build --rm demo
+docker compose -f demo/compose.yaml up --build --exit-code-from demo
 ```
 
 ```text

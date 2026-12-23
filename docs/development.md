@@ -149,7 +149,7 @@ Terraform 1.17.3                  -> fmt -check -recursive, init -backend=false,
 TFLint v0.66.0                    -> recursive Terraform lint
 Checkov 3.4.15                    -> IaC scan, soft-fail disabled; narrow inline skips only
 Docker build                      -> distroless image user verified as 65532:65532
-README demo                       -> docker compose -f demo/compose.yaml run --build --rm demo
+README demo                       -> docker compose -f demo/compose.yaml up --build --exit-code-from demo
 ```
 
 Local equivalents: `gofmt -s -l .`, `go vet ./...`, `go test -race -cover ./...`, `golangci-lint run ./...`, `govulncheck ./...`, `bash scripts/e2e-demo.sh`, `docker build -t mcp-gateway:ci-test .`, and the Terraform targets `make tf-fmt tf-validate tf-lint tf-checkov`.

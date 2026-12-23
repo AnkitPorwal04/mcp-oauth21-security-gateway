@@ -1,15 +1,15 @@
 # One-command local demo. Nothing is published to the host, nothing is stored,
 # and the gateway generates throwaway keys. Never reuse these settings.
 #
-#   docker compose -f demo/compose.yaml run --build --rm demo
+#   docker compose -f demo/compose.yaml up --build --exit-code-from demo
 #   docker compose -f demo/compose.yaml down
 name: mcp-gateway-demo
 
 x-app: &app
   image: mcp-gateway-demo
-  build:
-    context: ..
-    dockerfile: demo/Dockerfile
+  # Only the demo service builds the image. Several parallel builds of the same
+  # image fail on Docker Desktop for Windows.
+  pull_policy: never
   read_only: true
   cap_drop: [ALL]
   security_opt:
@@ -17,6 +17,7 @@ x-app: &app
 
 services:
   postgres:
+    attach: false
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: demo
@@ -33,12 +34,14 @@ services:
 
   upstream:
     <<: *app
+    attach: false
     entrypoint: ["/app/dev-upstream"]
     environment:
       DEV_UPSTREAM_ADDR: ":9000"
 
   gateway:
     <<: *app
+    attach: false
     entrypoint: ["/app/gateway"]
     environment:
       GATEWAY_ENV: development
@@ -54,6 +57,9 @@ services:
 
   demo:
     <<: *app
+    build:
+      context: ..
+      dockerfile: demo/Dockerfile
     entrypoint: ["/app/demo"]
     environment:
       DEMO_GATEWAY_URL: http://gateway:8080
