@@ -2,12 +2,12 @@
 
 ## Supported Versions
 
-This repository is under active development. Security fixes are applied to the latest commit on `main`; older commits and downstream forks are not supported.
+This repository is under active development. Security fixes are applied to `main` and shipped in the next release; older releases and downstream forks are not supported.
 
 | Version | Supported |
 | --- | --- |
-| `main` (latest) | :white_check_mark: |
-| Older commits / forks | :x: |
+| `main` and the latest release | :white_check_mark: |
+| Older releases / forks | :x: |
 
 ## Reporting a Vulnerability
 

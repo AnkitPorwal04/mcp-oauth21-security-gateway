@@ -186,3 +186,9 @@ migrations/                         Embedded PostgreSQL up/down migrations
 scripts/e2e-demo.sh                 Automated local end-to-end curl demo
 schemas/                            Embedded Draft 2020-12 policy schema
 ```
+
+## Releasing
+
+1. Add a `## <version>` section to [`CHANGELOG.md`](../CHANGELOG.md). It becomes the release notes. Update the image tag in the README.
+2. After CI passes on `main`, tag that commit: `git tag -a v0.1.0 -m v0.1.0 && git push origin v0.1.0`.
+3. [`release.yml`](../.github/workflows/release.yml) pushes the image and creates a **draft** release with the binaries. Check the draft, then publish it.

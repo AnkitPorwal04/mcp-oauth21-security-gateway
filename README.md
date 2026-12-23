@@ -35,6 +35,13 @@ The client and the MCP server in the demo are small stand-ins. The gateway, its 
 
 Clean up with `docker compose -f demo/compose.yaml down`.
 
+## Install
+
+- **Container image** (amd64 and arm64): `ghcr.io/kpdagrt22/mcp-oauth21-security-gateway:0.1.0`
+- **Binaries** for Linux, macOS and Windows: [releases](https://github.com/kpdagrt22/mcp-oauth21-security-gateway/releases)
+
+The gateway needs PostgreSQL, a policy file and a few [settings](docs/reference.md#configuration). [Development](docs/development.md) has a complete local setup.
+
 ## The policy behind it
 
 Tools are denied unless a rule allows them, and a matching deny always wins. This rule from [`configs/policy.example.json`](configs/policy.example.json) lets an agent read tickets only for its own tenant:
@@ -80,6 +87,7 @@ Tools are denied unless a rule allows them, and a matching deny always wins. Thi
 - [API, configuration and observability reference](docs/reference.md)
 - [Development: step-by-step `curl` flow, tests and CI](docs/development.md)
 - [Deploying on AWS with Terraform](docs/deploy-aws.md)
+- [Changelog](CHANGELOG.md)
 - [Contributing](CONTRIBUTING.md)
 - [Reporting a vulnerability](SECURITY.md)
 
