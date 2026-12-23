@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -29,9 +30,19 @@ import (
 	"github.com/kpdagrt22/mcp-oauth21-security-gateway/internal/store/postgres"
 )
 
+// version is set at build time.
+var version = "dev"
+
 const startupTimeout = 30 * time.Second
 
 func main() {
+	showVersion := flag.Bool("version", false, "print the version and exit")
+	flag.Parse()
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
+
 	logger := slog.New(observability.NewContextHandler(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	})))
@@ -66,6 +77,8 @@ func run(logger *slog.Logger) error {
 			logger.Error("tracer provider shutdown failed", "error", shutdownErr)
 		}
 	}()
+
+	logger.Info("starting gateway", "version", version)
 
 	metrics := observability.NewMetrics()
 	telemetry := observability.NewTelemetry(
