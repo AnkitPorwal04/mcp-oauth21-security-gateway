@@ -14,7 +14,7 @@ bash scripts/e2e-demo.sh
 
 The script generates ephemeral signing/KEK material at runtime (never hard-coded), builds the local gateway and loopback mock MCP upstream, starts PostgreSQL 16 via Docker Compose, registers the demo OAuth client, and exercises through `curl`:
 
-1. `GET /oauth/authorize` with PKCE `S256` → `302` code
+1. `POST /oauth/authorize` with PKCE `S256` and an approver's sign-in → `303` code
 2. `POST /oauth/token` with code verifier → access JWT + refresh token
 3. `POST /mcp` `tools/call` → policy, guardrails, audit, upstream proxy
 4. `POST /oauth/token` refresh → rotated refresh token
@@ -26,7 +26,7 @@ Expected final lines:
 
 ```text
 e2e_demo=PASS
-authorize=302_code_issued
+authorize=303_code_issued
 token_exchange=200_tokens_issued
 mcp_tools_call=200_allowed_and_audited
 refresh_rotation=200_new_refresh_token
@@ -53,6 +53,8 @@ export GATEWAY_OAUTH_ISSUER='http://127.0.0.1:18080'
 export GATEWAY_AUDIENCE='http://127.0.0.1:18080/mcp'
 export GATEWAY_UPSTREAM_MCP_URL='http://127.0.0.1:19000/mcp'
 export GATEWAY_TRACE_KEY_ID=local-dev-e2e
+# Approver "alice" with the password "local-dev-only".
+export GATEWAY_APPROVERS='[{"username":"alice","password_hash":"$2y$10$eqUh5VVC9ZKx0uo9TaTnpu4mqu/z5v6XTjn7RE6NHJNMQf28MTM9u","agents":["support-triage"]}]'
 
 # Start the loopback mock MCP upstream and gateway.
 DEV_UPSTREAM_ADDR=127.0.0.1:19000 go run ./cmd/dev-upstream &
@@ -80,8 +82,12 @@ Run the OAuth + MCP flow with `curl`:
 VERIFIER="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
 CHALLENGE="$(printf '%s' "$VERIFIER" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')"
 
-# 2) Authorize (do not follow redirects; capture Location code).
-curl -sS -D - -o /dev/null -G 'http://127.0.0.1:18080/oauth/authorize' \
+# 2) Approve as alice (do not follow redirects; capture Location code).
+#    In a browser, open the same URL with GET to see the approval page.
+curl -sS -D - -o /dev/null -X POST 'http://127.0.0.1:18080/oauth/authorize' \
+  --data-urlencode 'username=alice' \
+  --data-urlencode 'password=local-dev-only' \
+  --data-urlencode 'decision=approve' \
   --data-urlencode 'response_type=code' \
   --data-urlencode 'client_id=support-triage-client' \
   --data-urlencode 'redirect_uri=http://127.0.0.1:18080/callback' \
@@ -164,7 +170,7 @@ cmd/demo/                           Walkthrough client behind the README demo
 configs/policy.example.json         Valid example policy document
 demo/                               Compose file and image for the README demo
 deploy/terraform/                   ECS Fargate + RDS + ALB/WAF + Secrets/KMS stack
-docs/adr/                           Architecture Decision Records (ADR-001/002/003)
+docs/adr/                           Architecture Decision Records (ADR-001 to ADR-004)
 internal/audit/                     Encrypted append-only audit recorder
 internal/config/                    Environment config and validation
 internal/contract/                  OpenAPI and policy schema contract tests

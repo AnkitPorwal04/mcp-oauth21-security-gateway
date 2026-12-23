@@ -49,6 +49,10 @@ services:
       GATEWAY_OAUTH_ISSUER: http://gateway:8080
       GATEWAY_AUDIENCE: http://gateway:8080/mcp
       GATEWAY_UPSTREAM_MCP_URL: http://upstream:9000/mcp
+      # Password: demo-only
+      GATEWAY_APPROVERS: >-
+        [{"username": "demo", "agents": ["support-triage"],
+        "password_hash": "$$2y$$10$$aRPH9yw5rt9jwCpimtKUGOzaFwq4qjYWXON673FugMjhloyKDIQGG"}]
     depends_on:
       postgres:
         condition: service_healthy
@@ -63,6 +67,8 @@ services:
     entrypoint: ["/app/demo"]
     environment:
       DEMO_GATEWAY_URL: http://gateway:8080
+      DEMO_USERNAME: demo
+      DEMO_PASSWORD: demo-only
       DEMO_DATABASE_URL: postgres://demo:demo-only@postgres:5432/demo?sslmode=disable
     depends_on:
       - gateway

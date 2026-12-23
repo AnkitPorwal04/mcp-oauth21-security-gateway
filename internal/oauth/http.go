@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/kpdagrt22/mcp-oauth21-security-gateway/internal/problem"
@@ -28,7 +29,7 @@ func NewHandler(svc *Service) (*Handler, error) {
 // Register installs all OAuth routes on mux.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /.well-known/oauth-authorization-server", h.HandleMetadata)
-	mux.HandleFunc("GET /oauth/authorize", h.HandleAuthorize)
+	mux.HandleFunc("GET /oauth/authorize", h.HandleConsent)
 	mux.HandleFunc("POST /oauth/authorize", h.HandleAuthorize)
 	mux.HandleFunc("POST /oauth/token", h.HandleToken)
 	mux.HandleFunc("POST /oauth/revoke", h.HandleRevoke)
@@ -45,14 +46,70 @@ func (h *Handler) HandleMetadata(w http.ResponseWriter, _ *http.Request) {
 	}
 }
 
-// HandleAuthorize processes GET query and POST form authorization requests.
+// HandleConsent shows the sign-in and approval page for a valid request.
+func (h *Handler) HandleConsent(w http.ResponseWriter, r *http.Request) {
+	req := authorizeRequest(r.URL.Query())
+	prompt, err := h.svc.PrepareConsent(r.Context(), req)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeConsentPage(w, http.StatusOK, prompt, req, "")
+}
+
+// HandleAuthorize processes the approver's decision.
 func (h *Handler) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 	form, err := parseOAuthForm(w, r)
 	if err != nil {
 		problem.WriteOAuth(w, http.StatusBadRequest, "invalid_request", "malformed authorization request")
 		return
 	}
-	result, err := h.svc.Authorize(r.Context(), AuthorizeRequest{
+	req := authorizeRequest(form)
+
+	var redirectURL string
+	switch form.Get("decision") {
+	case "approve":
+		req.Username = form.Get("username")
+		req.Password = form.Get("password")
+		var result AuthorizeResult
+		result, err = h.svc.Authorize(r.Context(), req)
+		redirectURL = result.RedirectURL
+	case "deny":
+		redirectURL, err = h.svc.DenyAuthorization(r.Context(), req)
+	default:
+		problem.WriteOAuth(w, http.StatusBadRequest, "invalid_request", "decision must be approve or deny")
+		return
+	}
+
+	switch {
+	case errors.Is(err, errSignInFailed):
+		h.retryConsent(w, r, http.StatusForbidden, req, "Wrong username or password, or this account may not approve this agent.")
+	case errors.Is(err, errTooManyAttempts):
+		w.Header().Set("Retry-After", strconv.Itoa(int(signInRefill.Seconds())))
+		h.retryConsent(w, r, http.StatusTooManyRequests, req, "Too many attempts. Wait a moment, then try again.")
+	case err != nil:
+		h.writeError(w, err)
+	default:
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Location", redirectURL)
+		// 303 makes the browser drop the form, so the password never reaches
+		// the client.
+		w.WriteHeader(http.StatusSeeOther)
+	}
+}
+
+func (h *Handler) retryConsent(w http.ResponseWriter, r *http.Request, status int, req AuthorizeRequest, message string) {
+	prompt, err := h.svc.PrepareConsent(r.Context(), req)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	writeConsentPage(w, status, prompt, req, message)
+}
+
+func authorizeRequest(form url.Values) AuthorizeRequest {
+	return AuthorizeRequest{
 		ResponseType:        form.Get("response_type"),
 		ClientID:            form.Get("client_id"),
 		RedirectURI:         form.Get("redirect_uri"),
@@ -61,14 +118,7 @@ func (h *Handler) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		CodeChallenge:       form.Get("code_challenge"),
 		CodeChallengeMethod: form.Get("code_challenge_method"),
 		Resource:            form.Get("resource"),
-	})
-	if err != nil {
-		h.writeError(w, err)
-		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Location", result.RedirectURL)
-	w.WriteHeader(http.StatusFound)
 }
 
 // HandleToken processes authorization_code and refresh_token grants.
@@ -136,9 +186,6 @@ func (h *Handler) writeError(w http.ResponseWriter, err error) {
 }
 
 func parseOAuthForm(w http.ResponseWriter, r *http.Request) (url.Values, error) {
-	if r.Method == http.MethodGet {
-		return r.URL.Query(), nil
-	}
 	if r.Method != http.MethodPost {
 		return nil, errors.New("unsupported method")
 	}

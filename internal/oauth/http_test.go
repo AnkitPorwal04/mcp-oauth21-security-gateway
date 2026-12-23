@@ -86,7 +86,7 @@ func decodeProblem(t *testing.T, rec *httptest.ResponseRecorder) map[string]any 
 	return payload
 }
 
-func TestHandlerMetadataAndAuthorizeGetPost(t *testing.T) {
+func TestHandlerMetadataAndAuthorizePost(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
 	mux := newTestMux(t, env)
@@ -107,34 +107,16 @@ func TestHandlerMetadataAndAuthorizeGetPost(t *testing.T) {
 		t.Errorf("metadata = %+v", metadata)
 	}
 
-	valid := authorizeQuery(validAuthorizeRequest())
-	rec = httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+valid.Encode(), nil))
-	if rec.Code != http.StatusFound {
-		t.Fatalf("GET authorize status = %d, want 302; body=%q", rec.Code, rec.Body.String())
-	}
-	if rec.Header().Get("Cache-Control") != "no-store" {
-		t.Errorf("authorize Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
-	}
-	location := rec.Header().Get("Location")
-	parsed, err := url.Parse(location)
-	if err != nil {
-		t.Fatalf("parse Location error = %v", err)
-	}
-	if parsed.Query().Get("existing") != "1" || parsed.Query().Get("state") != "state-123" || len(codeFromRedirect(t, location)) != 43 {
-		t.Errorf("GET authorize Location = %q", location)
-	}
-
-	postValues := authorizeQuery(validAuthorizeRequest())
+	postValues := approvalForm(validAuthorizeRequest())
 	postValues.Set("state", "post-state")
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, formRequest(http.MethodPost, "/oauth/authorize", postValues))
-	if rec.Code != http.StatusFound {
-		t.Fatalf("POST authorize status = %d, want 302; body=%q", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("POST authorize status = %d, want an uncached 303; body=%q", rec.Code, rec.Body.String())
 	}
 	postLocation := rec.Header().Get("Location")
 	postParsed, err := url.Parse(postLocation)
-	if err != nil || postParsed.Query().Get("state") != "post-state" || postParsed.Query().Get("code") == "" {
+	if err != nil || postParsed.Query().Get("existing") != "1" || postParsed.Query().Get("state") != "post-state" || len(codeFromRedirect(t, postLocation)) != 43 {
 		t.Errorf("POST authorize Location = %q, err=%v", postLocation, err)
 	}
 }

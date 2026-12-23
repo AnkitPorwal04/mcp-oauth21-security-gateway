@@ -28,10 +28,11 @@ func TestNewServiceValidation(t *testing.T) {
 	}
 	validDeps := func() ServiceDependencies {
 		return ServiceDependencies{
-			Store:   newTestEnvForDeps(t),
-			Agents:  newTestCatalog(),
-			JWT:     jwtManager,
-			Auditor: &recordingAuditor{},
+			Store:     newTestEnvForDeps(t),
+			Agents:    newTestCatalog(),
+			JWT:       jwtManager,
+			Approvers: newTestApprovers(t),
+			Auditor:   &recordingAuditor{},
 		}
 	}
 
@@ -47,6 +48,7 @@ func TestNewServiceValidation(t *testing.T) {
 		{name: "missing store", mutate: func(_ *ServiceConfig, d *ServiceDependencies) { d.Store = nil }},
 		{name: "missing agents", mutate: func(_ *ServiceConfig, d *ServiceDependencies) { d.Agents = nil }},
 		{name: "missing JWT manager", mutate: func(_ *ServiceConfig, d *ServiceDependencies) { d.JWT = nil }},
+		{name: "missing approvers", mutate: func(_ *ServiceConfig, d *ServiceDependencies) { d.Approvers = nil }},
 		{name: "missing auditor", mutate: func(_ *ServiceConfig, d *ServiceDependencies) { d.Auditor = nil }},
 	}
 
@@ -472,7 +474,7 @@ func TestAuthorizationCodeExchangeFailures(t *testing.T) {
 				if getErr != nil || stored.ConsumedAt != nil {
 					t.Errorf("failed PKCE attempt consumed code: %+v, %v", stored, getErr)
 				}
-				if len(env.auditor.events) != 0 {
+				if len(env.auditor.events) != 1 || env.auditor.events[0].eventType != "oauth.authorize.approved" {
 					t.Errorf("failed PKCE attempt unexpectedly audited: %+v", env.auditor.events)
 				}
 			}

@@ -125,6 +125,10 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("initialize JSON-RPC decoder: %w", err)
 	}
 
+	approvers, err := resolveApprovers(cfg, policyEngine, logger)
+	if err != nil {
+		return err
+	}
 	oauthService, err := oauth.NewService(oauth.ServiceConfig{
 		Issuer:          cfg.OAuthIssuer,
 		Audience:        cfg.Audience,
@@ -135,6 +139,7 @@ func run(logger *slog.Logger) error {
 		Store:     persistence,
 		Agents:    policyEngine,
 		JWT:       jwtManager,
+		Approvers: approvers,
 		Auditor:   auditRecorder,
 		Logger:    logger,
 		Telemetry: telemetry,
@@ -264,6 +269,23 @@ func resolveJWTSeed(cfg config.Config, logger *slog.Logger) ([]byte, error) {
 	}
 	logger.Warn("using ephemeral Ed25519 signing key; configure GATEWAY_JWT_PRIVATE_KEY for stable tokens")
 	return seed, nil
+}
+
+func resolveApprovers(cfg config.Config, agents oauth.AgentCatalog, logger *slog.Logger) (*oauth.Approvers, error) {
+	approvers, err := oauth.ParseApprovers(cfg.Approvers)
+	if err != nil {
+		return nil, fmt.Errorf("load GATEWAY_APPROVERS: %w", err)
+	}
+	approvable := approvers.Agents()
+	if len(approvable) == 0 {
+		logger.Warn("GATEWAY_APPROVERS is empty; nobody can approve an authorization request")
+	}
+	for _, agentID := range approvable {
+		if _, _, ok := agents.AgentForToken(agentID); !ok {
+			return nil, fmt.Errorf("GATEWAY_APPROVERS lists agent %q, which is not in the policy", agentID)
+		}
+	}
+	return approvers, nil
 }
 
 func resolveTraceKEK(cfg config.Config, logger *slog.Logger) ([]byte, error) {

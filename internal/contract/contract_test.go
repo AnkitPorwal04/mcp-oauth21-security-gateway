@@ -410,11 +410,13 @@ func TestOAuthDiscoveryAndAuthorizeContract(t *testing.T) {
 		t.Errorf("AuthorizeRequest.resource.format = %v, want uri", got)
 	}
 
-	if _, ok := authorize.Responses["302"]; !ok {
-		t.Error("authorize must define 302 redirect response")
+	if _, ok := authorize.Responses["200"].Content["text/html"]; !ok {
+		t.Error("authorize must define a 200 HTML consent page")
 	}
-	if _, ok := authorizePost.Responses["302"]; !ok {
-		t.Error("POST authorize must define 302 redirect response")
+	for _, status := range []string{"303", "403", "429"} {
+		if _, ok := authorizePost.Responses[status]; !ok {
+			t.Errorf("POST authorize must define a %s response", status)
+		}
 	}
 	requireProblemResponse(t, authorize, "400")
 	requireProblemResponse(t, authorize, "500")

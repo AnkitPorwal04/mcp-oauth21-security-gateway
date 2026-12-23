@@ -1,5 +1,5 @@
 // Command demo registers a demo OAuth client and walks a running gateway
-// through one allowed tool call, one denied tool call, and a stolen refresh
+// through a sign-in, one allowed tool call, one denied tool call, and a stolen refresh
 // token. It exits non-zero if any step does not behave as described. It is a
 // local demo, not intended for production use.
 package main
@@ -37,6 +37,8 @@ type demo struct {
 	baseURL     string
 	audience    string
 	redirectURI string
+	username    string
+	password    string
 }
 
 type tokens struct {
@@ -70,6 +72,8 @@ func run() error {
 		baseURL:     baseURL,
 		audience:    baseURL + "/mcp",
 		redirectURI: baseURL + "/callback",
+		username:    os.Getenv("DEMO_USERNAME"),
+		password:    os.Getenv("DEMO_PASSWORD"),
 	}
 
 	// The gateway applies the database migrations before it reports ready.
@@ -85,11 +89,23 @@ func run() error {
 func (d *demo) walkthrough(ctx context.Context) error {
 	fmt.Println("\nMCP OAuth 2.1 gateway demo: agent \"support-triage\", tenant \"acme-dev\"")
 
-	issued, err := d.login(ctx)
+	_, status, err := d.login(ctx, "")
 	if err != nil {
 		return err
 	}
-	step("Agent logs in with OAuth 2.1 + PKCE", "tokens issued")
+	if status != http.StatusForbidden {
+		return fmt.Errorf("authorize without a password returned HTTP %d, want 403", status)
+	}
+	step("Someone asks for a token without signing in", "403 DENIED")
+
+	issued, status, err := d.login(ctx, d.password)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("sign-in returned HTTP %d, want 200", status)
+	}
+	step("An approver signs in and approves the agent", "tokens issued")
 
 	const ownTenant = `{"tenant":"acme-dev"}`
 	if err := d.expectTool(ctx, issued.Access, "tickets.read", ownTenant, http.StatusOK); err != nil {
@@ -173,15 +189,20 @@ func (d *demo) registerClient(ctx context.Context, databaseURL string) error {
 	return nil
 }
 
-func (d *demo) login(ctx context.Context) (tokens, error) {
+// login approves the demo client with the given password and exchanges the code
+// for tokens. It returns the status of the first request that did not succeed.
+func (d *demo) login(ctx context.Context, password string) (tokens, int, error) {
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
-		return tokens{}, fmt.Errorf("generate PKCE verifier: %w", err)
+		return tokens{}, 0, fmt.Errorf("generate PKCE verifier: %w", err)
 	}
 	verifier := base64.RawURLEncoding.EncodeToString(raw[:])
 	challenge := sha256.Sum256([]byte(verifier))
 
-	query := url.Values{
+	form := url.Values{
+		"username":              {d.username},
+		"password":              {password},
+		"decision":              {"approve"},
 		"response_type":         {"code"},
 		"client_id":             {clientID},
 		"redirect_uri":          {d.redirectURI},
@@ -190,19 +211,16 @@ func (d *demo) login(ctx context.Context) (tokens, error) {
 		"code_challenge_method": {"S256"},
 		"resource":              {d.audience},
 	}
-	status, header, err := d.do(ctx, http.MethodGet, "/oauth/authorize?"+query.Encode(), "", "", nil)
-	if err != nil {
-		return tokens{}, err
-	}
-	if status != http.StatusFound {
-		return tokens{}, fmt.Errorf("authorize returned HTTP %d, want 302", status)
+	status, header, err := d.do(ctx, http.MethodPost, "/oauth/authorize", "application/x-www-form-urlencoded", "", []byte(form.Encode()))
+	if err != nil || status != http.StatusSeeOther {
+		return tokens{}, status, err
 	}
 	location, err := url.Parse(header.Get("Location"))
 	if err != nil {
-		return tokens{}, fmt.Errorf("parse authorize redirect: %w", err)
+		return tokens{}, 0, fmt.Errorf("parse authorize redirect: %w", err)
 	}
 
-	result, status, err := d.token(ctx, url.Values{
+	return d.token(ctx, url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {location.Query().Get("code")},
 		"redirect_uri":  {d.redirectURI},
@@ -210,13 +228,6 @@ func (d *demo) login(ctx context.Context) (tokens, error) {
 		"code_verifier": {verifier},
 		"resource":      {d.audience},
 	})
-	if err != nil {
-		return tokens{}, err
-	}
-	if status != http.StatusOK {
-		return tokens{}, fmt.Errorf("token exchange returned HTTP %d, want 200", status)
-	}
-	return result, nil
 }
 
 func (d *demo) refresh(ctx context.Context, refreshToken string) (tokens, int, error) {

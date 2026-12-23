@@ -47,6 +47,7 @@ type ServiceDependencies struct {
 	Store     store.OAuthStore
 	Agents    AgentCatalog
 	JWT       *JWTManager
+	Approvers *Approvers
 	Auditor   Auditor
 	Logger    *slog.Logger
 	Telemetry *observability.Telemetry
@@ -72,6 +73,7 @@ type Service struct {
 	store     store.OAuthStore
 	agents    AgentCatalog
 	jwt       *JWTManager
+	approvers *Approvers
 	auditor   Auditor
 	logger    *slog.Logger
 	telemetry *observability.Telemetry
@@ -105,6 +107,9 @@ func NewService(cfg ServiceConfig, deps ServiceDependencies) (*Service, error) {
 	if deps.JWT == nil {
 		return nil, errors.New("oauth: JWT manager is required")
 	}
+	if deps.Approvers == nil {
+		return nil, errors.New("oauth: approvers are required")
+	}
 	if deps.Auditor == nil {
 		return nil, errors.New("oauth: auditor is required")
 	}
@@ -117,6 +122,7 @@ func NewService(cfg ServiceConfig, deps ServiceDependencies) (*Service, error) {
 		store:     deps.Store,
 		agents:    deps.Agents,
 		jwt:       deps.JWT,
+		approvers: deps.Approvers,
 		auditor:   deps.Auditor,
 		logger:    logger,
 		telemetry: deps.Telemetry,
@@ -125,7 +131,8 @@ func NewService(cfg ServiceConfig, deps ServiceDependencies) (*Service, error) {
 	}, nil
 }
 
-// AuthorizeRequest holds validated inputs for the authorization endpoint.
+// AuthorizeRequest holds the inputs of the authorization endpoint. Username and
+// Password identify the person approving the request.
 type AuthorizeRequest struct {
 	ResponseType        string
 	ClientID            string
@@ -135,6 +142,8 @@ type AuthorizeRequest struct {
 	CodeChallenge       string
 	CodeChallengeMethod string
 	Resource            string
+	Username            string
+	Password            string
 }
 
 // AuthorizeResult is returned after a successful authorization request.
@@ -143,82 +152,92 @@ type AuthorizeResult struct {
 	RedirectURL string
 }
 
-// Authorize validates the client, redirect URI, audience, scopes, and PKCE
-// S256 challenge, then stores a hashed single-use authorization code.
+// ConsentPrompt describes what an approver is asked to allow.
+type ConsentPrompt struct {
+	ClientName string
+	AgentID    string
+	Scopes     []string
+}
+
+// validatedAuthorization is a request that passed every check except the
+// approver's sign-in.
+type validatedAuthorization struct {
+	client      store.Client
+	scopes      []string
+	redirectURL *url.URL
+}
+
+// PrepareConsent validates an authorization request and returns what to show
+// the approver. It never issues a code.
+func (s *Service) PrepareConsent(ctx context.Context, req AuthorizeRequest) (_ ConsentPrompt, err error) {
+	ctx, span := s.telemetry.Start(ctx, "oauth.authorize", trace.SpanKindServer)
+	defer span.End()
+	defer func() { s.observeAuthorizeError(span, err) }()
+
+	valid, err := s.validateAuthorization(ctx, req)
+	if err != nil {
+		return ConsentPrompt{}, err
+	}
+	return ConsentPrompt{ClientName: valid.client.Name, AgentID: valid.client.AgentID, Scopes: valid.scopes}, nil
+}
+
+// Authorize validates the request and the approver's sign-in, then stores a
+// hashed single-use authorization code. The approval must reach the audit log
+// before a code is issued.
 func (s *Service) Authorize(ctx context.Context, req AuthorizeRequest) (_ AuthorizeResult, err error) {
 	ctx, span := s.telemetry.Start(ctx, "oauth.authorize", trace.SpanKindServer)
 	defer span.End()
 	defer func() {
-		if err != nil {
-			code := oauthErrorCode(err)
-			span.SetAttributes(attribute.String("oauth.error_code", code))
-			span.SetStatus(codes.Error, code)
-			s.telemetry.OAuthEvent("rejected")
-			s.telemetry.OAuthRejected(code)
-			return
+		s.observeAuthorizeError(span, err)
+		if err == nil {
+			s.telemetry.OAuthEvent("authorize")
 		}
-		s.telemetry.OAuthEvent("authorize")
 	}()
 
-	if req.ResponseType != "code" {
-		return AuthorizeResult{}, oauthError("unsupported_response_type", "response_type must be code")
-	}
-	if strings.TrimSpace(req.ClientID) == "" || strings.TrimSpace(req.RedirectURI) == "" {
-		return AuthorizeResult{}, oauthError("invalid_request", "client_id and redirect_uri are required")
-	}
-	if req.CodeChallengeMethod != pkceMethodS256 || !ValidCodeChallenge(req.CodeChallenge) {
-		return AuthorizeResult{}, oauthError("invalid_request", "PKCE S256 code_challenge is required")
-	}
-	if strings.TrimSpace(req.Resource) == "" {
-		return AuthorizeResult{}, oauthError("invalid_target", "resource is required")
-	}
-	if req.Resource != s.cfg.Audience {
-		return AuthorizeResult{}, oauthError("invalid_target", "resource is not the gateway audience")
-	}
-
-	client, err := s.store.GetClient(ctx, req.ClientID)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return AuthorizeResult{}, oauthError("invalid_client", "client is not registered")
-		}
-		return AuthorizeResult{}, fmt.Errorf("oauth: load client: %w", err)
-	}
-	if !client.Enabled {
-		return AuthorizeResult{}, oauthError("invalid_client", "client is disabled")
-	}
-	if !slices.Contains(client.RedirectURIs, req.RedirectURI) {
-		return AuthorizeResult{}, oauthError("invalid_request", "redirect_uri is not registered for client")
-	}
-	if !slices.Contains(client.AllowedAudiences, req.Resource) {
-		return AuthorizeResult{}, oauthError("invalid_target", "resource is not allowed for client")
-	}
-
-	subject, agentScopes, ok := s.agents.AgentForToken(client.AgentID)
-	if !ok || subject != "agent:"+client.AgentID {
-		return AuthorizeResult{}, oauthError("unauthorized_client", "client is not bound to a registered agent")
-	}
-	grantedScopes, err := selectGrantedScopes(req.Scope, client.AllowedScopes, agentScopes)
+	valid, err := s.validateAuthorization(ctx, req)
 	if err != nil {
 		return AuthorizeResult{}, err
 	}
+	client := valid.client
+	now := s.now().UTC()
 
-	redirectURL, err := url.Parse(req.RedirectURI)
-	if err != nil || !redirectURL.IsAbs() || redirectURL.Fragment != "" {
-		return AuthorizeResult{}, oauthError("invalid_request", "redirect_uri must be an absolute URI without a fragment")
+	if err := s.approvers.verify(ctx, now, req.Username, req.Password, client.AgentID); err != nil {
+		var denied *OAuthError
+		if !errors.As(err, &denied) {
+			return AuthorizeResult{}, fmt.Errorf("oauth: verify approver: %w", err)
+		}
+		// People sometimes type a password into the username field, so an
+		// unknown name is not recorded.
+		username := "(unknown)"
+		if s.approvers.known(req.Username) {
+			username = req.Username
+		}
+		s.recordAudit(ctx, "oauth.authorize.sign_in_failed", client.AgentID, map[string]any{
+			"client_id": client.ID,
+			"approver":  username,
+			"reason":    denied.Description,
+		})
+		return AuthorizeResult{}, err
 	}
 
 	rawCode, err := s.newOpaqueToken()
 	if err != nil {
 		return AuthorizeResult{}, fmt.Errorf("oauth: generate authorization code: %w", err)
 	}
-	now := s.now().UTC()
+	if err := s.auditor.Record(ctx, "oauth.authorize.approved", client.AgentID, map[string]any{
+		"client_id": client.ID,
+		"approver":  req.Username,
+		"scopes":    valid.scopes,
+	}); err != nil {
+		return AuthorizeResult{}, fmt.Errorf("oauth: audit approval: %w", err)
+	}
 	code := store.AuthCode{
 		CodeHash:            hashOpaqueToken(rawCode),
 		ClientID:            client.ID,
 		AgentID:             client.AgentID,
 		RedirectURI:         req.RedirectURI,
 		Audience:            req.Resource,
-		Scopes:              grantedScopes,
+		Scopes:              valid.scopes,
 		CodeChallenge:       req.CodeChallenge,
 		CodeChallengeMethod: pkceMethodS256,
 		CreatedAt:           now,
@@ -227,14 +246,100 @@ func (s *Service) Authorize(ctx context.Context, req AuthorizeRequest) (_ Author
 	if err := s.store.CreateAuthCode(ctx, code); err != nil {
 		return AuthorizeResult{}, fmt.Errorf("oauth: store authorization code: %w", err)
 	}
+	return AuthorizeResult{
+		Code:        rawCode,
+		RedirectURL: redirectWith(valid.redirectURL, req.State, "code", rawCode),
+	}, nil
+}
 
-	query := redirectURL.Query()
-	query.Set("code", rawCode)
-	if req.State != "" {
-		query.Set("state", req.State)
+// DenyAuthorization returns the redirect that tells the client its request was
+// denied. It needs no sign-in because it grants nothing.
+func (s *Service) DenyAuthorization(ctx context.Context, req AuthorizeRequest) (redirectURL string, err error) {
+	ctx, span := s.telemetry.Start(ctx, "oauth.authorize", trace.SpanKindServer)
+	defer span.End()
+	defer func() { s.observeAuthorizeError(span, err) }()
+
+	valid, err := s.validateAuthorization(ctx, req)
+	if err != nil {
+		return "", err
 	}
-	redirectURL.RawQuery = query.Encode()
-	return AuthorizeResult{Code: rawCode, RedirectURL: redirectURL.String()}, nil
+	s.telemetry.OAuthEvent("rejected")
+	s.telemetry.OAuthRejected("access_denied")
+	return redirectWith(valid.redirectURL, req.State, "error", "access_denied"), nil
+}
+
+func (s *Service) observeAuthorizeError(span trace.Span, err error) {
+	if err == nil {
+		return
+	}
+	code := oauthErrorCode(err)
+	span.SetAttributes(attribute.String("oauth.error_code", code))
+	span.SetStatus(codes.Error, code)
+	s.telemetry.OAuthEvent("rejected")
+	s.telemetry.OAuthRejected(code)
+}
+
+func redirectWith(target *url.URL, state, key, value string) string {
+	query := target.Query()
+	query.Set(key, value)
+	if state != "" {
+		query.Set("state", state)
+	}
+	out := *target
+	out.RawQuery = query.Encode()
+	return out.String()
+}
+
+// validateAuthorization checks the client, redirect URI, audience, scopes and
+// PKCE S256 challenge.
+func (s *Service) validateAuthorization(ctx context.Context, req AuthorizeRequest) (validatedAuthorization, error) {
+	if req.ResponseType != "code" {
+		return validatedAuthorization{}, oauthError("unsupported_response_type", "response_type must be code")
+	}
+	if strings.TrimSpace(req.ClientID) == "" || strings.TrimSpace(req.RedirectURI) == "" {
+		return validatedAuthorization{}, oauthError("invalid_request", "client_id and redirect_uri are required")
+	}
+	if req.CodeChallengeMethod != pkceMethodS256 || !ValidCodeChallenge(req.CodeChallenge) {
+		return validatedAuthorization{}, oauthError("invalid_request", "PKCE S256 code_challenge is required")
+	}
+	if strings.TrimSpace(req.Resource) == "" {
+		return validatedAuthorization{}, oauthError("invalid_target", "resource is required")
+	}
+	if req.Resource != s.cfg.Audience {
+		return validatedAuthorization{}, oauthError("invalid_target", "resource is not the gateway audience")
+	}
+
+	client, err := s.store.GetClient(ctx, req.ClientID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return validatedAuthorization{}, oauthError("invalid_client", "client is not registered")
+		}
+		return validatedAuthorization{}, fmt.Errorf("oauth: load client: %w", err)
+	}
+	if !client.Enabled {
+		return validatedAuthorization{}, oauthError("invalid_client", "client is disabled")
+	}
+	if !slices.Contains(client.RedirectURIs, req.RedirectURI) {
+		return validatedAuthorization{}, oauthError("invalid_request", "redirect_uri is not registered for client")
+	}
+	if !slices.Contains(client.AllowedAudiences, req.Resource) {
+		return validatedAuthorization{}, oauthError("invalid_target", "resource is not allowed for client")
+	}
+
+	subject, agentScopes, ok := s.agents.AgentForToken(client.AgentID)
+	if !ok || subject != "agent:"+client.AgentID {
+		return validatedAuthorization{}, oauthError("unauthorized_client", "client is not bound to a registered agent")
+	}
+	grantedScopes, err := selectGrantedScopes(req.Scope, client.AllowedScopes, agentScopes)
+	if err != nil {
+		return validatedAuthorization{}, err
+	}
+
+	redirectURL, err := url.Parse(req.RedirectURI)
+	if err != nil || !redirectURL.IsAbs() || redirectURL.Fragment != "" {
+		return validatedAuthorization{}, oauthError("invalid_request", "redirect_uri must be an absolute URI without a fragment")
+	}
+	return validatedAuthorization{client: client, scopes: grantedScopes, redirectURL: redirectURL}, nil
 }
 
 // TokenRequest holds inputs for authorization_code and refresh_token grants.
