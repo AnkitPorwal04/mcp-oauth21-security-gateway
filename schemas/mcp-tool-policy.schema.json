@@ -137,8 +137,8 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 128,
-      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*$",
-      "description": "MCP tool name, for example tickets.read."
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]*(\\.[A-Za-z][A-Za-z0-9_-]*)*$",
+      "description": "MCP tool name, for example tickets.read or getUser. Tool names are case-sensitive."
     },
     "tool": {
       "type": "object",
