@@ -59,6 +59,19 @@ Sessions belong to the MCP server. The gateway does not tie an `Mcp-Session-Id` 
 
 All durations use Go duration syntax; key material must decode to exactly 32 bytes. Invalid configuration fails startup. Development/test may generate ephemeral signing/KEK material with warnings; staging/production reject missing or default-only values.
 
+### Validate a policy file
+
+Validate a policy before deployment (for example, in CI):
+
+```sh
+mcp-gateway -check-policy configs/policy.example.json
+```
+
+The command uses the same validation and compilation as gateway startup, but
+does not start the server, load its environment configuration, or connect to a
+database. A valid policy exits with status 0; an invalid or unreadable file
+prints an error to standard error and exits with status 1.
+
 ### Approvers
 
 A person has to sign in and approve each client before it gets a token. List who may approve which agent:
