@@ -52,7 +52,7 @@ Each protection below names the test that proves it. A test in CI checks that th
 | What the policy does not allow is refused | [`TestAuthorizeExamplePolicy`](../internal/policy/policy_test.go), [`TestMCPToolsCallPolicyDenied`](../internal/server/mcp_test.go) |
 | A rule that denies always wins | [`TestExplicitDenyOverridesAllowRegardlessOfOrder`](../internal/policy/policy_test.go), and [`FuzzPolicy`](../internal/policy/fuzz_test.go) with random policies |
 | Rules can depend on the arguments, for example an upper limit or only the agent's own tenant | [`TestAuthorizeExamplePolicy`](../internal/policy/policy_test.go), [`TestNumericUpperLimitFailsClosed`](../internal/policy/policy_test.go) |
-| Agents see only the tools that they may call | [`TestMCPToolsListShowsOnlyCallableTools`](../internal/server/mcp_test.go) |
+| Agents see only the tools that they may call | [`TestMCPToolsListShowsOnlyCallableTools`](../internal/server/mcp_test.go), and [`FuzzToolList`](../internal/server/toollist_test.go) with random lists |
 | A token with more scopes than the policy gives the agent is refused | [`TestAuthenticatorRejectsInvalidTokens`](../internal/policy/middleware_test.go) |
 | The policy is a file for your version control. CI can check it, and the gateway does not start with an invalid one | [`TestCheckPolicyCLI`](../cmd/gateway/main_test.go), [`TestLoadRejectsInvalidPolicies`](../internal/policy/policy_test.go) |
 | [A report](reference.md#unused-permissions) shows which permissions an agent does not use | [`TestPermissionsCommand`](../cmd/gateway/permissions_test.go), [`TestToolUse`](../internal/audit/tooluse_test.go) |
@@ -92,7 +92,7 @@ The gateway is itself a part of your supply chain:
 | You can build a released binary again, and get the same file | `release.yml` runs [`rebuild-release.sh`](../scripts/rebuild-release.sh) |
 | Each pull request is searched for secrets, for known vulnerabilities in Go modules, and for security problems in the code | [`ci.yml`](../.github/workflows/ci.yml) runs Gitleaks and govulncheck, and [`codeql.yml`](../.github/workflows/codeql.yml) CodeQL |
 
-The releases have signatures since 0.1.0, and a list of components from the one after 0.4.1 on.
+The releases have signatures since 0.1.0, and a list of components since 0.5.0.
 
 **Not covered:** you can build the binaries again and compare them, but not the image. One person maintains this project, so changes have no review by a second one.
 
@@ -103,7 +103,7 @@ The gateway runs no commands. It can only limit what reaches the tool that does.
 | Protection | Test |
 | --- | --- |
 | A rule can allow a list of values for an argument, and nothing else | [`TestEvalConditionOperatorsAndPaths`](../internal/policy/condition_test.go) |
-| Requests that two programs could read differently are refused | [`TestParseRPCRequestRejectsAmbiguousJSON`](../internal/guardrails/strictjson_test.go), [`TestMCPHeaderMismatchIsNotForwarded`](../internal/server/client_compat_test.go) |
+| Requests that two programs could read differently are refused | [`FuzzToolCall`](../internal/guardrails/jsonrpc_fuzz_test.go) with random requests, [`TestParseRPCRequestRejectsAmbiguousJSON`](../internal/guardrails/strictjson_test.go), [`TestNamesInOtherLetterCaseAreNotForwarded`](../internal/server/client_compat_test.go), [`TestMCPHeaderMismatchIsNotForwarded`](../internal/server/client_compat_test.go) |
 
 **Not covered:**
 
