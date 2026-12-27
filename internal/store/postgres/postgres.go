@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,6 +19,10 @@ import (
 
 const migrationLockKey int64 = 0x4d43504741544531
 
+// minConnections is how many connections a gateway may at least open, unless the database
+// URL has pool_max_conns.
+const minConnections = 10
+
 // Store is a PostgreSQL-backed implementation of store.Store.
 type Store struct {
 	pool *pgxpool.Pool
@@ -28,9 +33,9 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 	if databaseURL == "" {
 		return nil, errors.New("postgres: database URL is required")
 	}
-	cfg, err := pgxpool.ParseConfig(databaseURL)
+	cfg, err := poolConfig(databaseURL)
 	if err != nil {
-		return nil, fmt.Errorf("parse database URL: %w", err)
+		return nil, err
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -41,6 +46,19 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
 	return &Store{pool: pool}, nil
+}
+
+func poolConfig(databaseURL string) (*pgxpool.Config, error) {
+	cfg, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("parse database URL: %w", err)
+	}
+	// The default is the number of CPUs, and at least 4. Audit records can use 4 of them at
+	// the same time, and then each call would wait before the gateway checks its token.
+	if !strings.Contains(databaseURL, "pool_max_conns") {
+		cfg.MaxConns = max(cfg.MaxConns, minConnections)
+	}
+	return cfg, nil
 }
 
 // Close closes the database pool.
@@ -333,21 +351,25 @@ func (s *Store) IsTokenFamilyActive(ctx context.Context, familyID string, now ti
 	return active, nil
 }
 
-// AppendAuditEvent inserts an encrypted audit record. The database trigger
-// rejects updates, deletes, and truncation.
-func (s *Store) AppendAuditEvent(ctx context.Context, event store.AuditEvent) error {
-	var position *int64
-	if event.Chain != "" {
-		position = &event.Position
+// AppendAuditEvents inserts encrypted audit records in one transaction, so the disk of the
+// database is busy only once. The database triggers prevent any subsequent UPDATE or DELETE.
+func (s *Store) AppendAuditEvents(ctx context.Context, events ...store.AuditEvent) error {
+	// PostgreSQL runs a batch without BEGIN as one transaction.
+	batch := &pgx.Batch{}
+	for _, event := range events {
+		var position *int64
+		if event.Chain != "" {
+			position = &event.Position
+		}
+		batch.Queue(`
+			INSERT INTO audit_events (`+auditColumns+`)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			event.EventID, event.AgentID, event.EventType, event.OccurredAt,
+			event.KeyID, event.WrappedDEK, event.Nonce, event.Ciphertext,
+			nullableString(event.Chain), position,
+		)
 	}
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO audit_events (`+auditColumns+`)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		event.EventID, event.AgentID, event.EventType, event.OccurredAt,
-		event.KeyID, event.WrappedDEK, event.Nonce, event.Ciphertext,
-		nullableString(event.Chain), position,
-	)
-	return mapStoreError(err)
+	return mapStoreError(s.pool.SendBatch(ctx, batch).Close())
 }
 
 const auditColumns = `event_id, agent_id, event_type, occurred_at, key_id,
