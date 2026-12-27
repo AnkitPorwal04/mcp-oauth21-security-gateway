@@ -39,8 +39,11 @@ func ReadSSEResponse(stream io.Reader, requestID json.RawMessage, maxBytes int64
 	limited := &io.LimitedReader{R: stream, N: maxBytes + 1}
 	reader := bufio.NewReader(limited)
 	var data [][]byte
+	var line []byte
+	firstLine, skipLF := true, false
+	var consumed int64
 	for {
-		line, err := reader.ReadBytes('\n')
+		b, err := reader.ReadByte()
 		if err != nil {
 			if limited.N <= 0 {
 				return nil, ErrResponseTooLarge
@@ -50,7 +53,26 @@ func ReadSSEResponse(stream io.Reader, requestID json.RawMessage, maxBytes int64
 			}
 			return nil, err
 		}
-		line = bytes.TrimRight(line, "\r\n")
+		consumed++
+		if consumed > maxBytes {
+			return nil, ErrResponseTooLarge
+		}
+		// A CR ends the line immediately, even if it might be followed by
+		// LF. Skip that optional LF on the next iteration rather than
+		// waiting for it before dispatching a complete event.
+		if skipLF && b == '\n' {
+			skipLF = false
+			continue
+		}
+		skipLF = b == '\r'
+		if b != '\r' && b != '\n' {
+			line = append(line, b)
+			continue
+		}
+		if firstLine {
+			line = bytes.TrimPrefix(line, []byte("\ufeff"))
+			firstLine = false
+		}
 		if len(line) == 0 {
 			message := bytes.Join(data, []byte("\n"))
 			data = nil
@@ -62,6 +84,7 @@ func ReadSSEResponse(stream io.Reader, requestID json.RawMessage, maxBytes int64
 		if field, value, _ := bytes.Cut(line, []byte(":")); string(field) == "data" {
 			data = append(data, bytes.TrimPrefix(value, []byte(" ")))
 		}
+		line = nil
 	}
 }
 

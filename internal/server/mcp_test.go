@@ -1089,6 +1089,9 @@ func TestMCPToolsListShowsOnlyCallableTools(t *testing.T) {
 		{"event stream", "text/event-stream", "data: " + list + "\n\n", "mcp:tools:call", http.StatusOK,
 			`{"id":1,"jsonrpc":"2.0","result":{"cacheScope":"private","nextCursor":"page-2","tools":[` +
 				`{"name":"tickets.update","inputSchema":{"type":"object"}}],"ttlMs":60000}}`},
+		{"event stream with BOM and CR", "text/event-stream", "\ufeffdata: " + list + "\r\r", "mcp:tools:call", http.StatusOK,
+			`{"id":1,"jsonrpc":"2.0","result":{"cacheScope":"private","nextCursor":"page-2","tools":[` +
+				`{"name":"tickets.update","inputSchema":{"type":"object"}}],"ttlMs":60000}}`},
 		{"nothing left", "application/json", `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"billing.refund"}]}}`,
 			"mcp:tools:read", http.StatusOK, `{"id":1,"jsonrpc":"2.0","result":{"tools":[]}}`},
 		{"error", "application/json", `{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"broken"}}`,
