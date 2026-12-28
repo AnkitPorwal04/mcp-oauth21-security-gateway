@@ -349,12 +349,12 @@ func (c *CompanySignIn) openTicket(sealed string) (approvalTicket, error) {
 func (c *CompanySignIn) seal(purpose string, value any) (string, error) {
 	plaintext, err := json.Marshal(value)
 	if err != nil {
-		return "", fmt.Errorf("oauth: seal %s: %w", purpose, err)
+		return "", operationError("seal "+purpose, err)
 	}
 	aead := c.aeads[0]
 	nonce := make([]byte, aead.NonceSize(), aead.NonceSize()+len(plaintext)+aead.Overhead())
 	if _, err := rand.Read(nonce); err != nil {
-		return "", fmt.Errorf("oauth: seal %s: %w", purpose, err)
+		return "", operationError("seal "+purpose, err)
 	}
 	return base64.RawURLEncoding.EncodeToString(aead.Seal(nonce, nonce, plaintext, []byte(purpose))), nil
 }

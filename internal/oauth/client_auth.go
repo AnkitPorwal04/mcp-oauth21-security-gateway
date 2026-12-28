@@ -6,7 +6,6 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -147,7 +146,7 @@ func (s *Service) useOnce(ctx context.Context, claims jwt.Claims, now time.Time)
 	// The clocks of the gateways can differ too.
 	first, err := s.store.UseOnce(ctx, id[:], claims.Expiry.Time().Add(2*clockSkew), now)
 	if err != nil {
-		return false, fmt.Errorf("oauth: remember signed statement: %w", err)
+		return false, operationError("remember signed statement", err)
 	}
 	return first, nil
 }

@@ -40,7 +40,7 @@ func (h *Handler) beginCompanySignIn(w http.ResponseWriter, r *http.Request, req
 		return
 	}
 	if err != nil {
-		h.writeError(w, err)
+		h.writeError(w, r, err)
 		return
 	}
 	http.SetCookie(w, cookie)
@@ -87,12 +87,12 @@ func (h *Handler) HandleCallback(w http.ResponseWriter, r *http.Request) {
 
 	prompt, who, err := h.svc.prepareCompanyApproval(r.Context(), pending.Request, who)
 	if err != nil {
-		h.companyDecisionFailed(w, err)
+		h.companyDecisionFailed(w, r, err)
 		return
 	}
 	ticket, err := company.newTicket(pending.Request, who)
 	if err != nil {
-		h.writeError(w, err)
+		h.writeError(w, r, err)
 		return
 	}
 	writeCompanyPage(w, http.StatusOK, companyPage{Prompt: prompt, Request: pending.Request, Approver: who.Name, Ticket: ticket})
@@ -118,18 +118,18 @@ func (h *Handler) handleCompanyDecision(w http.ResponseWriter, r *http.Request, 
 		err = oauthError("invalid_request", "decision must be approve or deny")
 	}
 	if err != nil {
-		h.companyDecisionFailed(w, err)
+		h.companyDecisionFailed(w, r, err)
 		return
 	}
 	redirectBrowser(w, http.StatusSeeOther, redirectURL)
 }
 
-func (h *Handler) companyDecisionFailed(w http.ResponseWriter, err error) {
+func (h *Handler) companyDecisionFailed(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, errSignInFailed) {
 		writeCompanyPage(w, http.StatusForbidden, companyPage{Error: messageMayNotApprove})
 		return
 	}
-	h.writeError(w, err)
+	h.writeError(w, r, err)
 }
 
 func redirectBrowser(w http.ResponseWriter, status int, target string) {

@@ -367,11 +367,11 @@ func (s *Service) companyToken(ctx context.Context, req TokenRequest, proven boo
 	record := map[string]any{"client_id": req.Client.ID, "session_id": sessionID, "resource": address, "scopes": scopes, "statement_id": statement.claims.ID}
 	addIdentity(record, who)
 	if err := s.auditor.Record(ctx, "oauth.company_access.granted", agentID, record); err != nil {
-		return TokenResponse{}, fmt.Errorf("oauth: audit company access: %w", err)
+		return TokenResponse{}, operationError("audit company access", err)
 	}
 	accessToken, err := s.signAccessToken(now, req.Client.ID, agentID, subject, address, sessionID, scopes)
 	if err != nil {
-		return TokenResponse{}, fmt.Errorf("oauth: sign access token: %w", err)
+		return TokenResponse{}, operationError("sign access token", err)
 	}
 	return TokenResponse{
 		AccessToken: accessToken,
@@ -413,17 +413,17 @@ func (s *Service) companyResource(stated []string, requested string) (address, c
 func (s *Service) saveCompanySession(ctx context.Context, session store.RefreshToken) (string, error) {
 	familyID, err := store.NewID()
 	if err != nil {
-		return "", fmt.Errorf("oauth: generate session ID: %w", err)
+		return "", operationError("generate session ID", err)
 	}
 	// Nobody learns this token, so it cannot refresh anything.
 	unused, err := s.newOpaqueToken()
 	if err != nil {
-		return "", fmt.Errorf("oauth: generate session: %w", err)
+		return "", operationError("generate session", err)
 	}
 	session.FamilyID, session.TokenHash = familyID, hashOpaqueToken(unused)
 	sessionID, err := s.store.SaveCompanySession(ctx, session)
 	if err != nil {
-		return "", fmt.Errorf("oauth: store session: %w", err)
+		return "", operationError("store session", err)
 	}
 	return sessionID, nil
 }

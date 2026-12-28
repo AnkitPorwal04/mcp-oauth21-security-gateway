@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/url"
@@ -324,10 +323,10 @@ func (s *Service) authorize(ctx context.Context, req AuthorizeRequest, signIn fu
 
 	rawCode, err := s.newOpaqueToken()
 	if err != nil {
-		return AuthorizeResult{}, fmt.Errorf("oauth: generate authorization code: %w", err)
+		return AuthorizeResult{}, operationError("generate authorization code", err)
 	}
 	if err := s.auditor.Record(ctx, "oauth.authorize.approved", client.AgentID, approval); err != nil {
-		return AuthorizeResult{}, fmt.Errorf("oauth: audit approval: %w", err)
+		return AuthorizeResult{}, operationError("audit approval", err)
 	}
 	code := store.AuthCode{
 		CodeHash:            hashOpaqueToken(rawCode),
@@ -343,7 +342,7 @@ func (s *Service) authorize(ctx context.Context, req AuthorizeRequest, signIn fu
 		ExpiresAt:           now.Add(s.cfg.AuthCodeTTL),
 	}
 	if err := s.store.CreateAuthCode(ctx, code); err != nil {
-		return AuthorizeResult{}, fmt.Errorf("oauth: store authorization code: %w", err)
+		return AuthorizeResult{}, operationError("store authorization code", err)
 	}
 	return AuthorizeResult{
 		Code:        rawCode,
@@ -358,7 +357,7 @@ func (s *Service) verifyPassword(ctx context.Context, req AuthorizeRequest, clie
 	}
 	var denied *OAuthError
 	if !errors.As(err, &denied) {
-		return fmt.Errorf("oauth: verify approver: %w", err)
+		return operationError("verify approver", err)
 	}
 	// People sometimes type a password into the username field, so an unknown
 	// name is not recorded.
@@ -487,7 +486,7 @@ func (s *Service) loadClient(ctx context.Context, clientID, address string) (sto
 			return store.Client{}, oauthError("invalid_client", "client is not registered")
 		}
 		if err != nil {
-			return store.Client{}, fmt.Errorf("oauth: load client: %w", err)
+			return store.Client{}, operationError("load client", err)
 		}
 		return client, nil
 	}
@@ -529,7 +528,7 @@ func (s *Service) clientAgent(ctx context.Context, clientID string) (string, err
 func (s *Service) checkClient(ctx context.Context, clientID, agentID string) error {
 	current, err := s.clientAgent(ctx, clientID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return fmt.Errorf("oauth: load client: %w", err)
+		return operationError("load client", err)
 	}
 	if err != nil || current != agentID {
 		return oauthError("invalid_grant", "client is disabled or belongs to another agent")
@@ -612,7 +611,7 @@ func (s *Service) exchangeAuthorizationCode(ctx context.Context, req TokenReques
 		if errors.Is(err, store.ErrNotFound) {
 			return TokenResponse{}, oauthError("invalid_grant", "authorization code is invalid")
 		}
-		return TokenResponse{}, fmt.Errorf("oauth: load authorization code: %w", err)
+		return TokenResponse{}, operationError("load authorization code", err)
 	}
 	if code.ConsumedAt != nil {
 		s.revokeFamilyAndAudit(ctx, "oauth.auth_code.replay", code.FamilyID, code.AgentID, now, map[string]any{
@@ -650,11 +649,11 @@ func (s *Service) exchangeAuthorizationCode(ctx context.Context, req TokenReques
 
 	familyID, err := store.NewID()
 	if err != nil {
-		return TokenResponse{}, fmt.Errorf("oauth: generate token family ID: %w", err)
+		return TokenResponse{}, operationError("generate token family ID", err)
 	}
 	rawRefresh, err := s.newOpaqueToken()
 	if err != nil {
-		return TokenResponse{}, fmt.Errorf("oauth: generate refresh token: %w", err)
+		return TokenResponse{}, operationError("generate refresh token", err)
 	}
 	consumed, err := s.store.ConsumeAuthCode(ctx, codeHash, store.RefreshToken{
 		TokenHash:  hashOpaqueToken(rawRefresh),
@@ -681,7 +680,7 @@ func (s *Service) exchangeAuthorizationCode(ctx context.Context, req TokenReques
 		case errors.Is(err, store.ErrAuthCodeExpired), errors.Is(err, store.ErrNotFound):
 			return TokenResponse{}, oauthError("invalid_grant", "authorization code is invalid or expired")
 		default:
-			return TokenResponse{}, fmt.Errorf("oauth: consume authorization code: %w", err)
+			return TokenResponse{}, operationError("consume authorization code", err)
 		}
 	}
 
@@ -692,7 +691,7 @@ func (s *Service) exchangeAuthorizationCode(ctx context.Context, req TokenReques
 			"session_id": consumed.FamilyID,
 			"reason":     "access_token_sign_failed",
 		})
-		return TokenResponse{}, fmt.Errorf("oauth: sign access token: %w", err)
+		return TokenResponse{}, operationError("sign access token", err)
 	}
 
 	return TokenResponse{
@@ -715,7 +714,7 @@ func (s *Service) refresh(ctx context.Context, req TokenRequest) (TokenResponse,
 		if errors.Is(err, store.ErrNotFound) {
 			return TokenResponse{}, oauthError("invalid_grant", "refresh token is invalid")
 		}
-		return TokenResponse{}, fmt.Errorf("oauth: load refresh token: %w", err)
+		return TokenResponse{}, operationError("load refresh token", err)
 	}
 	if existing.RevokedAt != nil || len(existing.ReplacedByHash) > 0 {
 		s.telemetry.OAuthEvent("refresh_reuse_detected")
@@ -750,7 +749,7 @@ func (s *Service) refresh(ctx context.Context, req TokenRequest) (TokenResponse,
 
 	rawRefresh, err := s.newOpaqueToken()
 	if err != nil {
-		return TokenResponse{}, fmt.Errorf("oauth: generate refresh token: %w", err)
+		return TokenResponse{}, operationError("generate refresh token", err)
 	}
 	newHash := hashOpaqueToken(rawRefresh)
 	rotated, err := s.store.RotateRefreshToken(ctx, oldHash, newHash, grantedScopes, now.Add(s.cfg.RefreshTokenTTL), now)
@@ -767,7 +766,7 @@ func (s *Service) refresh(ctx context.Context, req TokenRequest) (TokenResponse,
 		case errors.Is(err, store.ErrRefreshTokenExpired), errors.Is(err, store.ErrNotFound):
 			return TokenResponse{}, oauthError("invalid_grant", "refresh token is invalid or expired")
 		default:
-			return TokenResponse{}, fmt.Errorf("oauth: rotate refresh token: %w", err)
+			return TokenResponse{}, operationError("rotate refresh token", err)
 		}
 	}
 
@@ -778,7 +777,7 @@ func (s *Service) refresh(ctx context.Context, req TokenRequest) (TokenResponse,
 			"session_id": rotated.FamilyID,
 			"reason":     "access_token_sign_failed",
 		})
-		return TokenResponse{}, fmt.Errorf("oauth: sign access token: %w", err)
+		return TokenResponse{}, operationError("sign access token", err)
 	}
 
 	return TokenResponse{
@@ -824,7 +823,7 @@ func (s *Service) Revoke(ctx context.Context, token string, client ClientCredent
 	if err == nil {
 		if refreshRecord.ClientID == clientID {
 			if err := s.store.RevokeTokenFamily(ctx, refreshRecord.FamilyID, now); err != nil {
-				return fmt.Errorf("oauth: revoke token family: %w", err)
+				return operationError("revoke token family", err)
 			}
 			revoked = true
 			s.recordAudit(ctx, "oauth.token.revoked", refreshRecord.AgentID, map[string]any{
@@ -836,13 +835,13 @@ func (s *Service) Revoke(ctx context.Context, token string, client ClientCredent
 		return nil
 	}
 	if !errors.Is(err, store.ErrNotFound) {
-		return fmt.Errorf("oauth: lookup refresh token for revocation: %w", err)
+		return operationError("lookup refresh token for revocation", err)
 	}
 
 	claims, parseErr := s.jwt.ParseAccessToken(token)
 	if parseErr == nil && claims.ClientID == clientID && claims.SessionID != "" {
 		if err := s.store.RevokeTokenFamily(ctx, claims.SessionID, now); err != nil {
-			return fmt.Errorf("oauth: revoke token family from access token: %w", err)
+			return operationError("revoke token family from access token", err)
 		}
 		revoked = true
 		s.recordAudit(ctx, "oauth.token.revoked", claims.AgentID, map[string]any{

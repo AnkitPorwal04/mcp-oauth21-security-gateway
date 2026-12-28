@@ -71,7 +71,7 @@ func (h *Handler) HandleConsent(w http.ResponseWriter, r *http.Request) {
 	req := authorizeRequest(r.URL.Query())
 	prompt, err := h.svc.PrepareConsent(r.Context(), req)
 	if err != nil {
-		h.writeError(w, err)
+		h.writeError(w, r, err)
 		return
 	}
 	if h.svc.company != nil {
@@ -116,7 +116,7 @@ func (h *Handler) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", strconv.Itoa(int(signInRefill.Seconds())))
 		h.retryConsent(w, r, http.StatusTooManyRequests, req, "Too many attempts. Wait a moment, then try again.")
 	case err != nil:
-		h.writeError(w, err)
+		h.writeError(w, r, err)
 	default:
 		// 303 makes the browser drop the form, so the password never reaches
 		// the client.
@@ -127,7 +127,7 @@ func (h *Handler) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) retryConsent(w http.ResponseWriter, r *http.Request, status int, req AuthorizeRequest, message string) {
 	prompt, err := h.svc.PrepareConsent(r.Context(), req)
 	if err != nil {
-		h.writeError(w, err)
+		h.writeError(w, r, err)
 		return
 	}
 	writeConsentPage(w, status, prompt, req, message)
@@ -155,7 +155,7 @@ func (h *Handler) HandleToken(w http.ResponseWriter, r *http.Request) {
 	}
 	client, err := clientCredentials(r, form)
 	if err != nil {
-		h.writeError(w, err)
+		h.writeError(w, r, err)
 		return
 	}
 	response, err := h.svc.Token(r.Context(), TokenRequest{
@@ -170,7 +170,7 @@ func (h *Handler) HandleToken(w http.ResponseWriter, r *http.Request) {
 		Scope:        form.Get("scope"),
 	})
 	if err != nil {
-		h.writeClientError(w, err)
+		h.writeClientError(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -206,7 +206,7 @@ func (h *Handler) HandleRevoke(w http.ResponseWriter, r *http.Request) {
 		err = h.svc.Revoke(r.Context(), form.Get("token"), client)
 	}
 	if err != nil {
-		h.writeClientError(w, err)
+		h.writeClientError(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -214,17 +214,17 @@ func (h *Handler) HandleRevoke(w http.ResponseWriter, r *http.Request) {
 }
 
 // writeClientError is for the endpoints where a client has to prove who it is.
-func (h *Handler) writeClientError(w http.ResponseWriter, err error) {
+func (h *Handler) writeClientError(w http.ResponseWriter, r *http.Request, err error) {
 	var oauthErr *OAuthError
 	if errors.As(err, &oauthErr) && oauthErr.Code == "invalid_client" {
 		w.Header().Set("WWW-Authenticate", `Basic realm="mcp-gateway"`)
 		problem.WriteOAuth(w, http.StatusUnauthorized, oauthErr.Code, oauthErr.Description)
 		return
 	}
-	h.writeError(w, err)
+	h.writeError(w, r, err)
 }
 
-func (h *Handler) writeError(w http.ResponseWriter, err error) {
+func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var oauthErr *OAuthError
 	if errors.As(err, &oauthErr) {
 		if oauthErr.Code == codeUnavailable {
@@ -235,6 +235,8 @@ func (h *Handler) writeError(w http.ResponseWriter, err error) {
 		problem.WriteOAuth(w, http.StatusBadRequest, oauthErr.Code, oauthErr.Description)
 		return
 	}
+	operation, cause := safeErrorFields(err)
+	h.svc.logger.ErrorContext(r.Context(), "oauth request failed", "operation", operation, "cause", cause)
 	problem.WriteStatus(w, http.StatusInternalServerError, "server_error", "Internal Server Error", "The authorization server encountered an unexpected error.")
 }
 
